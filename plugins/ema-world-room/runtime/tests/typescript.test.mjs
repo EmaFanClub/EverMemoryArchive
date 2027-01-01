@@ -7,7 +7,6 @@ import { createPublisher } from "../server/build.mjs";
 
 test("Node: ESM compatibility entries and TS consumers use the same modules", async () => {
   for (const path of [
-    "rig/actor-runtime",
     "client/frame-runtime",
     "scene/pose-frame",
     "rig/attention",
@@ -38,21 +37,21 @@ test("publisher tracks TS implementation edits, keeps last build on syntax error
   put("client/tuning.json", "{}");
   for (const entry of ["client/camera", "client/boot", "scene/entry"])
     put(entry + ".mjs", "export {}");
-  put("rig/entry.mjs", 'export { slot } from "./actor.ts";');
-  put("rig/actor.ts", "export const slot: 0 | 1 = 0;");
+  put("rig/entry.mjs", 'export { slot } from "./body.ts";');
+  put("rig/body.ts", "export const slot: 0 | 1 = 0;");
   const publisher = createPublisher({ root });
   const first = await publisher.scan();
   const key = "rig.mjs?v=" + first.revs["rig.mjs"];
   const buffer = publisher.get(key);
   assert.match(buffer.toString(), /slot = 0/);
-  put("rig/actor.ts", "export const slot: 0 | 1 = ;");
+  put("rig/body.ts", "export const slot: 0 | 1 = ;");
   await assert.rejects(publisher.scan());
   assert.equal(publisher.get("rig.mjs"), buffer);
-  put("rig/actor.ts", "export const slot: 0 | 1 = 1; // replacement");
+  put("rig/body.ts", "export const slot: 0 | 1 = 1; // replacement");
   const next = await publisher.scan();
   assert.notEqual(first.revs["rig.mjs"], next.revs["rig.mjs"]);
   assert.equal(first.revs["behavior.mjs"], next.revs["behavior.mjs"]);
   assert.equal(publisher.get(key), buffer);
-  assert.equal(publisher.get("actor.ts"), undefined);
+  assert.equal(publisher.get("body.ts"), undefined);
   assert.match(publisher.get("rig.mjs").toString(), /slot = 1/);
 });

@@ -1,26 +1,9 @@
-/**
- * Persona card contribution contract for `@penguinharness/use-ema`.
- *
- * Companion character card plugins (such as `@penguinharness/ema-persona-aoi-rei` and
- * `@penguinharness/ema-persona-sakana`) contribute entries to the `UseEmaPlugin.personas`
- * slot and bind a resolver returning the package's bundled `persona/` directory.
- */
-
+/** The card source and stable, named registry types form the Penguin boundary. */
 import { Interface, type Slot } from "@prismshadow/penguin-core/plugin";
+import type * as App from "@prism-shadow/ema-persona/card.js";
 
-/** Data half of a `UseEmaPlugin.personas` slot contribution (emitted into `ifaces.json`). */
-export interface EmaPersonaCardContribution {
-  /** Persona directory and API identifier (e.g. `"aoi_rei"`, `"sakana-kawaii"`). */
-  personaId: string;
-  /** Short canonical character name (e.g. `"苍星怜"`, `"大肥鱼"`). */
-  name: string;
-  /** Display name shown in the Studio companion selector. */
-  displayName: string;
-  /** Optional short description for the character card. */
-  description?: string;
-  /** Optional npm package name contributing this persona card. */
-  packageName?: string;
-}
+export interface EmaPersonaCardContribution extends App.EmaPersonaCardContribution {}
+export interface BuiltinPersonaEntry extends App.BuiltinPersonaEntry {}
 
 /** Runtime bundle returned by a persona card contributor's `@Bind` function. */
 export interface EmaPersonaCardBundle {
@@ -32,12 +15,6 @@ export interface EmaPersonaCardBundle {
 
 /** Code half bound by a persona card contributor on `UseEmaPlugin.personas`. */
 export type EmaPersonaCardSource = () => EmaPersonaCardBundle;
-
-/** Resolved built-in persona card registered with `UseEmaPlugin`. */
-export interface BuiltinPersonaEntry extends EmaPersonaCardContribution {
-  contributionId: string;
-  personaDir: string;
-}
 
 export interface EmaPersonaRegistrySlots {
   /** Built-in persona cards contributed by external character card plugin packages. */

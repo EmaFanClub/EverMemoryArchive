@@ -1,4 +1,4 @@
-import type { WorldClient } from "../src/world-client.js";
+import type { WorldClient } from "@prism-shadow/ema-world/world-client.js";
 import { describe, expect, it, vi } from "vitest";
 import { postWorldMessages } from "@prism-shadow/ema-world/world-post.js";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
@@ -36,26 +36,24 @@ describe("Use-EMA Outbound Proactive HTTP Hard Brake", () => {
     let allowProactive = false;
     let recordedCount = 0;
 
-    const app = createUseEmaRoutes({
-      worldClient: hub,
-      checkProactiveOutboundBrake: () => {
-        if (!allowProactive) {
-          return {
-            allow: false,
-            reason: "quiet_policy_blocked:quiet_hours",
-            nextAllowedAtMs: 1796970000000,
-          };
-        }
+    hub.checkProactiveOutboundBrake = () => {
+      if (!allowProactive) {
         return {
-          allow: true,
-          reason: "allowed",
-          recordDeliveryAfterSend: (id) => {
-            expect(id).toBe("msg_2");
-            recordedCount += 1;
-          },
+          allow: false,
+          reason: "quiet_policy_blocked:quiet_hours",
+          nextAllowedAtMs: 1796970000000,
         };
-      },
-    });
+      }
+      return {
+        allow: true,
+        reason: "allowed",
+        recordDeliveryAfterSend: (id) => {
+          expect(id).toBe("msg_2");
+          recordedCount += 1;
+        },
+      };
+    };
+    const app = createUseEmaRoutes({ worldClient: hub });
 
     const base = "http://localhost/api/plugins/@penguinharness/use-ema/world/qqbot/actions/message.post";
 
@@ -103,8 +101,9 @@ describe("Use-EMA Outbound Proactive HTTP Hard Brake", () => {
     const router = new SimpleEmaRouter(), record = vi.fn();
     const path = "/world/qqbot/actions/message.post";
     router.serve(path, () => prefix);
-    const app = createUseEmaRoutes({ worldClient: { router } as unknown as WorldClient,
-      checkProactiveOutboundBrake: () => ({ allow: true, reason: "allowed", recordDeliveryAfterSend: record }) });
+    const worldClient = { router } as unknown as WorldClient;
+    worldClient.checkProactiveOutboundBrake = () => ({ allow: true, reason: "allowed", recordDeliveryAfterSend: record });
+    const app = createUseEmaRoutes({ worldClient });
     for (const input of [{ content: "first" }, { messages }]) {
       await app.request(path, qqPost({ proactive: true, ...input }));
       expect(record.mock.calls).toEqual("messages" in input ? [["one"]] : []);
@@ -114,10 +113,8 @@ describe("Use-EMA Outbound Proactive HTTP Hard Brake", () => {
   it("returns the actual World ACK even if its follow-up accounting fails", async () => {
     const { hub, posted } = createFakeWorldHub();
     const record = vi.fn(() => { throw Error("private-fixture"); });
-    const app = createUseEmaRoutes({
-      worldClient: hub,
-      checkProactiveOutboundBrake: () => ({ allow: true, reason: "allowed", recordDeliveryAfterSend: record }),
-    });
+    hub.checkProactiveOutboundBrake = () => ({ allow: true, reason: "allowed", recordDeliveryAfterSend: record });
+    const app = createUseEmaRoutes({ worldClient: hub });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const response = await app.request(

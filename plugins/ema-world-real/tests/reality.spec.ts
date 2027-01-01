@@ -1,23 +1,19 @@
 import { WorldAccess } from "@prism-shadow/ema-world/world-access.js";
 import { describe, it, expect, vi } from "vitest";
-import { readFileSync, mkdtempDisposableSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { RealityBroker } from "../src/broker.js";
-import { defaults, condition, clock, cities } from "../src/sources.js";
+import { settings, condition, clock } from "../src/sources.js";
 import { ownerRoutes } from "../src/admin.js";
 import plugin, { EmaRealWorldPlugin, RealWorld, createWorld } from "../src/index.js";
 import type { Frame } from "../src/broker.js";
 const t = Date.UTC(2026, 11, 17, 0, 40, 0);
 const manual = {
-  ...defaults(),
   zone: "Asia/Shanghai",
   mode: "manual",
   condition: "snow",
   temperature: 4,
   humidity: 65,
 };
-const model = { ...manual, mode: "model", city: { label: "Fixture", lat: 12.34, lon: 56.78 } };
+const model = { ...manual, mode: "model", city: "Fixture", lat: 12.34, lon: 56.78 };
 const fields = ["time", "weather", "outdoor"] as const;
 const pack = () =>
   Response.json({
@@ -25,9 +21,10 @@ const pack = () =>
     longitude: 2,
     current: { time: t / 1000, weather_code: 71, temperature_2m: 4, relative_humidity_2m: 65 },
   });
-function setup(get = vi.fn(async () => pack())) {
+function setup(input: Record<string, unknown> = model, get = vi.fn(async () => pack())) {
   let now = t;
-  const b = new RealityBroker({ now: () => now, get });
+  const config = settings(input);
+  const b = new RealityBroker({ config, now: () => now, get });
   const access = new WorldAccess({ now: () => now });
   const provider = access.mount("real");
   b.attach(provider.port);
@@ -42,13 +39,12 @@ function setup(get = vi.fn(async () => pack())) {
   const a = mount("hd0"), other = mount("web");
   const request = () => a.request([...fields], "窗外");
   const grant = (key: string) => access.decide(access.list().find(r => r.scope === key)!.id, "allow");
-  return { b, access, provider, mount, a, other, get, request, grant, advance: (n: number) => (now += n) };
+  return { b, config, access, provider, mount, a, other, get, request, grant, advance: (n: number) => (now += n) };
 }
 describe("optional world boundary", () => {
   it("zero ambient permission, explicit per field consent and no metadata leaks", async () => {
-    const { b, access, a, other, get, request, grant } = setup();
+    const { access, a, other, get, request, grant } = setup();
     expect((await a.read()).data).toEqual({});
-    b.configure(model);
     request();
     request();
     expect(access.list()).toHaveLength(3);
@@ -77,8 +73,7 @@ describe("optional world boundary", () => {
     expect(() => a.request(["admin" as never], "x")).toThrow();
   });
   it("grants expire by wall time, reject stale decisions and require fresh approval", async () => {
-    const { a, b, access, advance, request, grant } = setup();
-    b.configure(manual);
+    const { a, access, advance, request, grant } = setup(manual);
     request();
     const [rule, weather] = access.list();
     grant("time");
@@ -95,14 +90,13 @@ describe("optional world boundary", () => {
     expect(() => access.decide(rule.id, "allow", -30)).toThrow();
   });
   it("denies room readings when switching source, city, zone, or instance", async () => {
-    const { a, b, provider, mount, request, grant } = setup();
-    b.configure(manual);
+    const { a, b, config, provider, mount, request, grant } = setup(manual);
     request();
     fields.forEach(grant);
     expect((await a.read()).data.outdoor?.temperature).toBe(4);
-    b.configure({ ...manual, temperature: 11 });
+    config.temperature = 11;
     expect((await a.read()).data.outdoor?.temperature).toBe(11);
-    b.configure({ ...model, zone: "UTC" });
+    Object.assign(config, settings({ ...model, zone: "UTC" }));
     expect((await a.read()).data).toEqual({});
     a.disconnect();
     const fresh = mount("hd0");
@@ -115,10 +109,9 @@ describe("optional world boundary", () => {
   });
   it("coalesces model reads; a grant revoked during fetch never receives the result", async () => {
     let resolve!: (x: Response) => void;
-    const { a, b, access, request, grant, get } = setup(
+    const { a, access, request, grant, get } = setup(model,
       vi.fn(() => new Promise<Response>((r) => (resolve = r))),
     );
-    b.configure(model);
     request();
     grant("outdoor");
     const results = [a.read(), a.read()];
@@ -135,8 +128,7 @@ describe("optional world boundary", () => {
     expect(get).toHaveBeenCalledTimes(1);
   });
   it("provider timeout, invalid fields and old model data never become sensor data", async () => {
-    const { a, b, request, grant, get, advance } = setup();
-    b.configure(model);
+    const { a, request, grant, get, advance } = setup();
     request();
     fields.forEach(grant);
     get.mockRejectedValueOnce(Error("offline"));
@@ -155,27 +147,28 @@ describe("optional world boundary", () => {
       }),
     );
     expect((await a.read()).data.outdoor).toBeUndefined();
-    expect(() => b.configure({ ...model, zone: "Not/Real" })).toThrow();
+    expect(() => settings({ ...model, zone: "Not/Real" })).toThrow();
+    expect(() => settings({ ...model, lat: undefined })).toThrow();
+    expect(() => settings({ ...model, city: " " })).toThrow();
     expect(() =>
-      b.configure({ ...model, city: { lat: 200, lon: 60, label: "invalid" } }),
+      settings({ ...model, lat: 200 }),
     ).toThrow();
-    expect(() => b.configure({ ...manual, humidity: 101 })).toThrow();
-    expect(() => b.configure({ ...manual, temperature: NaN })).toThrow();
-    const stale = setup(
+    expect(() => settings({ ...manual, humidity: 101 })).toThrow();
+    expect(() => settings({ ...manual, temperature: NaN })).toThrow();
+    const stale = setup(model,
       vi.fn(async () => Response.json({ current: { time: t / 1000 - 7200, weather_code: 0 } })),
     );
-    stale.b.configure(model);
     stale.request();
     stale.grant("weather");
     expect((await stale.a.read()).data).toEqual({});
   });
   it("no preapproval when no source exists and no simulated device fallthrough", async () => {
-    const { b, a, get, request, grant } = setup();
+    const { config, a, get, request, grant } = setup({ ...manual, mode: "off" });
     request();
     expect(() => grant("weather")).toThrow();
     expect((await a.read()).data).toEqual({});
     expect(get).not.toHaveBeenCalled();
-    b.configure(manual);
+    config.mode = "manual";
     grant("weather");
     const frame = await a.read();
     expect(frame.data.weather?.source).toBe("manual");
@@ -183,7 +176,7 @@ describe("optional world boundary", () => {
   });
   it("isolates owner actions and binds the port to the actual registered instance", async () => {
     const service = new WorldAccess();
-    const b = new RealityBroker();
+    const b = new RealityBroker({ config: settings(manual) });
     const provider = service.mount("real"),
       world = new RealWorld(b);
     const stop = world.start({ access: provider.port } as never);
@@ -191,7 +184,7 @@ describe("optional world boundary", () => {
     const reader = service.mount("window", { alive: () => alive }).port;
     expect(Object.keys(reader)).not.toContain("decide");
     reader.request("real", ["time"], "钟表");
-    expect(b.owner()).not.toHaveProperty("requests");
+    expect(b).not.toHaveProperty("requests");
     const rule = service.list()[0];
     expect(rule.world).toBe("window");
     expect(b).not.toHaveProperty("decide");
@@ -202,36 +195,40 @@ describe("optional world boundary", () => {
     stop.dispose();
     service.dispose();
   });
-  it("Penguin factory plus user workbench operate on the same broker, no grants on disk", async () => {
-    using root = mkdtempDisposableSync(join(tmpdir(), "ema-real-test-"));
-    const dir = root.path;
+  it("uses only Penguin settings; manual weather is private until granted", async () => {
     expect(plugin.modules).toContain(EmaRealWorldPlugin);
     const p = new EmaRealWorldPlugin();
-    p.setup();
-    const world = createWorld({ config: { world: { dataDir: dir } } } as never);
-    const source = p.world(async req => world.ownerRequest(req));
+    const get = vi.fn(() => ({ ...model, mode: "manual" }));
+    Object.assign(p, { pluginConfig: { get } });
+    const source = p.world()!;
+    expect(get).toHaveBeenCalledWith("ema-world-real");
     expect(source.moduleUrl).toMatch(/^file:/);
-    expect(world).toBeInstanceOf(RealWorld);
-    const headers = { "X-EMA-Reality": "owner", "Content-Type": "application/json" };
-    expect((await p.routes.request("/state")).status).toBe(403);
-    const response = await p.routes.request("/configure", {
-      method: "POST",
-      headers,
-      body: JSON.stringify(manual),
-    });
-    expect(response.status).toBe(200);
-    const file = join(dir, "real-world", "settings.json");
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(manual);
-    expect(new RealityBroker({ file }).owner()).toEqual({ config: manual });
-    source.dispose();
-    world.dispose();
-    expect((await p.routes.request("/state", { headers })).status).toBe(503);
+    expect(source.options).toEqual(manual);
+    const world = createWorld(source);
+    const access = new WorldAccess();
+    const stop = world.start({ access: access.mount("real").port } as never);
+    const reader = access.mount("window").port;
+    reader.request("real", ["weather"], "窗外");
+    expect((await reader.read("real")).data).toEqual({});
+    access.decide(access.list()[0].id, "allow");
+    expect((await reader.read("real")).data).toEqual({ weather: { source: "manual", condition: "snow" } });
+    stop.dispose();
+    access.dispose();
   });
   it("explicit city lookup, fixed endpoints, normalised WMO codes and date rollover", async () => {
     const get = vi.fn(async () =>
       Response.json({ results: [{ name: "Test", latitude: 42.1111, longitude: 12.2222 }] }),
     );
-    expect(await cities("Test", get)).toEqual([{ label: "Test", lat: 42.11, lon: 12.22 }]);
+    const app = ownerRoutes(get);
+    const headers = { "x-ema-reality": "owner", "content-type": "application/json" };
+    const body = JSON.stringify({ city: "Test" });
+    expect((await app.request("/search", { method: "POST", body })).status).toBe(403);
+    expect((await app.request("/search", {
+      method: "POST", body, headers: { ...headers, "sec-fetch-site": "cross-site" },
+    })).status).toBe(403);
+    expect(get).not.toHaveBeenCalled();
+    const result = await app.request("/search", { method: "POST", headers, body });
+    expect(await result.json()).toEqual({ cities: [{ label: "Test", lat: 42.11, lon: 12.22 }] });
     expect(new URL(get.mock.calls[0][0]).hostname).toBe("geocoding-api.open-meteo.com");
     expect([0, 2, 45, 61, 71, 95].map(condition)).toEqual([
       "clear",
@@ -243,7 +240,6 @@ describe("optional world boundary", () => {
     ]);
     expect(() => condition(999)).toThrow();
     expect(clock(t, "America/Los_Angeles")).toEqual({ date: "2026-12-16", time: "16:40" });
-    const app = ownerRoutes(new RealityBroker());
     expect(
       (
         await app.request("/decide", {

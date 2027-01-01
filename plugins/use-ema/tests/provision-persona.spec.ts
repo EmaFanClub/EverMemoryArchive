@@ -1,28 +1,21 @@
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync, rmdirSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { Hono } from "hono";
-import { ACTOR_STORE_FILE, ActorStore } from "@prism-shadow/ema-actor/store.js";
-import { createUseEmaRoutes } from "../src/routes.js";
-import { resolveEmaConfig } from "../src/shared.js";
-import { importPersonaCard } from "../src/services/persona-store.js";
+import { studioApp, studioPath as prefix } from "./studio.js";
+import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
+import { ACTOR_STORE_FILE } from "@prism-shadow/ema-transcript/reader.js";
+import { getAgentStateDir } from "@prism-shadow/ema-penguin/paths.js";
+import { resolveEmaConfig } from "@prism-shadow/ema-penguin/project.js";
+import { importPersonaCard } from "@prism-shadow/ema-persona/store.js";
 
 let dataRoot: string;
-const prefix = "/api/plugins/@penguinharness/use-ema";
 const input = { id: "first-demo", name: "Example", traits: ["reading"] };
 const registry = vi.fn<typeof fetch>();
-const restart = (sessionVia = "desktop", isAdmin = true) => {
-  const app = new Hono<{ Variables: { user: { userId: string; isAdmin: boolean }; sessionVia: string } }>();
-  app.use("*", async (c, next) => {
-    c.set("user", { userId: "alex", isAdmin });
-    c.set("sessionVia", sessionVia);
-    await next();
-  });
-  return app.route(prefix, createUseEmaRoutes({ dataRoot }));
-};
+const restart = (sessionVia = "desktop", isAdmin = true) =>
+  studioApp({ dataRoot }, { userId: "alex", isAdmin }, sessionVia);
 const create = (draft: Record<string, unknown> = input, app = restart()) =>
-  app.request(prefix + "/persona/create", {
+  app.request(prefix + "/personas", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(draft),
@@ -47,9 +40,7 @@ it("requires an interactive administrator even without a Studio edit header", as
   const token = restart("token");
   expect((await create(input, token)).status).toBe(403);
   expect((await create(input, restart("desktop", false))).status).toBe(403);
-  expect((await token.request(prefix + "/persona/import", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cardId: "rei" }),
-  })).status).toBe(403);
+  expect((await create({ cardId: "rei" }, token)).status).toBe(403);
   expect((await create({ ...input, projectId: "other" })).status).toBe(403);
   expect(registry).not.toHaveBeenCalled();
 });
@@ -86,7 +77,7 @@ it("publishes one persona after failed registration, reload and concurrent retri
     { personaId: input.id, agentId: first.persona.agentId, title: "", updatedAt: at, messages: [] },
     chat => {
       chat.messages.push({ id: "one", role: "user", speaker: "player", at, text: "existing archive" });
-      return true;
+      return "write";
     },
   );
   const original = readFileSync(memory);
@@ -125,16 +116,16 @@ it("imports only card assets and never overwrites actor data, including legacy a
 });
 
 it("resumes a failed local sync without registering a second time", async () => {
-  const { appDataDir } = resolveEmaConfig({ dataRoot });
-  const dir = join(appDataDir, "agents", "first_demo", "agent_state");
+  const identity = join(getAgentStateDir(input.id, resolveEmaConfig({ dataRoot })), "AGENTS.md");
   registry.mockImplementationOnce(async () => {
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "skills"), "temporary obstruction");
+    // Block the required identity write, not the optional world skill.
+    mkdirSync(identity, { recursive: true });
     return Response.json({ agent: { agentId: "first_demo" } }, { status: 201 });
   });
   expect(await (await create()).json()).toMatchObject({ stage: "sync_pending", retryable: true });
-  rmSync(join(dir, "skills"));
-  expect(await (await create()).json()).toMatchObject({ stage: "ready" });
+  rmdirSync(identity);
+  expect(await (await create()).json()).toMatchObject({ stage: "ready", replayed: false });
+  expect(existsSync(identity)).toBe(true);
   expect(registry).toHaveBeenCalledTimes(1);
 });
 

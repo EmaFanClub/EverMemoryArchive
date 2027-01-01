@@ -1,11 +1,27 @@
+import { join } from "node:path";
+import { assertSafeId, warnNonFatal } from "@prism-shadow/ema-core/config.js";
+import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
+import { cognitionFor } from "@prism-shadow/ema-cognition/profile.js";
+import { committedActorTurns } from "@prism-shadow/ema-cognition/evidence.js";
+import { DEFAULT_PENGUIN_PROJECT_ID, toAgentId } from "@prism-shadow/ema-penguin/paths.js";
+import { activityRoute } from "@prism-shadow/ema-penguin/activities.js";
+import { recordSessionBudgetSpend } from "@prism-shadow/ema-penguin/meter.js";
+import { memoryModelsFor } from "@prism-shadow/ema-penguin/model.js";
+import { resolvePenguinServerConnection } from "@prism-shadow/ema-penguin/model-catalog.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { LlmCallMetrics, LlmCallOptions } from "@prism-shadow/ema-penguin/sse-stream.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { emptyMetrics, sumMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import type { SceneMemoryIndexItem } from "@prism-shadow/ema-memory/records.js";
 import { syncCompanionAgentState } from "../sync.js";
-import { StaleCognitiveStateError, readColdArchiveRecords } from "@prism-shadow/ema-memory/archive/store.js";
-import { mutateCognitiveStateAtomic, saveCognitiveStateIfUnchanged, type CompanionCognitiveState as State } from "../state.js";
-import type { committedActorTurns } from "@prism-shadow/ema-actor/evidence.js";
+import { coldArchive } from "@prism-shadow/ema-memory/archive/verbatim.js";
+import { StaleCognitiveStateError, readArchiveIndex, readColdArchiveRecords } from "@prism-shadow/ema-memory/archive/store.js";
+import { readActorProfile, readCheckpoint } from "../card.js";
+import { personaExists } from "../store.js";
+import {
+  loadOrCreateCognitiveState, mutateCognitiveStateAtomic, saveCognitiveStateIfUnchanged, type CompanionCognitiveState as State,
+} from "../state.js";
+import { EmaMicroDreamCoordinator, inspectMicroDream } from "./micro-dream-coordinator.js";
 import { BlindReaderForgettingTeacher, decodeDreamReply } from "./forgetting-teacher.js";
 import { incompleteEvaluation } from "@prism-shadow/ema-memory/forgetting.js";
 import { turnsToMemoryItems } from "@prism-shadow/ema-memory/episodes.js";
@@ -247,4 +263,89 @@ export class EmaMicroDreamEngine {
     const {dialogue, companionAgentId: agentId, appDataDir, personaTomlPath} = this.config;
     syncCompanionAgentState({dialogue, personality, memoryIndex, l1MemoryIndex, protagonistName, agentId, appDataDir, personaTomlPath});
   }
+}
+
+type DreamOptions = Pick<EmaMicroDreamConfig, "maxIndexBytes" | "targetIndexBytes"> & {
+  personaId: string;
+  personasDir: string;
+  globalCfg: EmaGlobalConfig;
+};
+
+function dreamPersona({ personaId, personasDir, maxIndexBytes, targetIndexBytes }: DreamOptions) {
+  const id = assertSafeId(personaId, "persona id");
+  if (!personaExists(id, personasDir)) return;
+  const directory = join(personasDir, id);
+  const config = {
+    companionAgentId: toAgentId(id), ...coldArchive(directory), maxIndexBytes, targetIndexBytes,
+  };
+  return { id, directory, config };
+}
+
+/** Inspect the same index without opening a live coordinator or resolving credentials. */
+export function readCompanionDreamStatusSnapshot(options: DreamOptions) {
+  const persona = dreamPersona(options);
+  if (!persona) return null;
+  let index;
+  try {
+    index = readArchiveIndex(persona.directory);
+  } catch (error) {
+    warnNonFatal("micro-dream", error);
+  }
+  return inspectMicroDream(persona.config, index);
+}
+
+export function createCompanionMicroDreamCoordinator(options: DreamOptions &
+  Pick<EmaMicroDreamConfig, "d1MaxAttempts" | "d1SampleCount" | "syncAgentsPolicy"> & {
+    runtime?: { dataRoot?: string };
+    projectId?: string;
+    idleFlushMs?: number;
+  },
+) {
+  const persona = dreamPersona(options);
+  if (!persona) throw Error(`Persona "${options.personaId.trim()}" not found in ${options.personasDir}.`);
+  const { id, directory, config } = persona;
+  const { globalCfg, d1MaxAttempts, d1SampleCount, syncAgentsPolicy, idleFlushMs } = options;
+  const { charName, protagonistName } = readActorProfile(directory);
+  let initialPersonality: State["personality"] | undefined;
+  try {
+    const trained = readCheckpoint(directory)?.personality;
+    if (trained && typeof trained === "object") initialPersonality = trained;
+  } catch (error) {
+    warnNonFatal("micro-dream", error);
+  }
+  const state = loadOrCreateCognitiveState({
+    ...config, agentId: config.companionAgentId, companionName: charName, protagonistName, initialPersonality,
+  });
+  if (initialPersonality?.goldenExemplars?.length && !state.personality.goldenExemplars?.length) {
+    state.personality.goldenExemplars = [...initialPersonality.goldenExemplars];
+  }
+
+  const client = new PenguinServerLLMClient({
+    ...resolvePenguinServerConnection(options.runtime?.dataRoot),
+    projectId: options.projectId || DEFAULT_PENGUIN_PROJECT_ID,
+  });
+  const store = new ActorReader(directory);
+  const reset = store.head()?.resetId;
+  const engine = new EmaMicroDreamEngine({
+    ...config, ...memoryModelsFor(globalCfg, id),
+    targetCharacter: charName, protagonistCharacter: protagonistName,
+    appDataDir: globalCfg.appDataDir, personaTomlPath: join(directory, "persona.toml"),
+    memoryRoute: activityRoute(globalCfg.activities?.personas[id]),
+    dialogue: cognitionFor(globalCfg, id).dialogue,
+    syncAgentsPolicy, d1MaxAttempts, d1SampleCount,
+  }, {
+    client,
+    readActorTurns: cursors => committedActorTurns(store, cursors),
+    // head() also verifies that the published instance has not been replaced.
+    current: () => store.head()?.resetId === reset,
+    onUsage(stage, metrics, model) {
+      recordSessionBudgetSpend({
+        personaId: id, personasDir: options.personasDir, instance: store.instance,
+        track: "essential", trigger: "background_dream", category: stage === "D0" ? "dream_d0" : "dream_d1",
+        provider: model.provider, model: model.modelId, metrics,
+        summary: stage === "D0" ? "后台短期记忆归档 (D0)" : "后台长期记忆压缩 (D1)",
+      });
+    },
+  });
+  return new EmaMicroDreamCoordinator({ engine, state, idleFlushMs });
 }

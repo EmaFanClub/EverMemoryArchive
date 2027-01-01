@@ -44,7 +44,7 @@ async function visit(run,options={}) {
           return {usage};
         };
         await l.decide(this.now,clock);
-        assert.deepEqual(l.health(),{mode:"ready",fault:null});
+        assert.deepEqual(l.observer.health(),{mode:"ready",fault:null});
       } else {
         await l.perform(plan,this.now);
         l.persist();

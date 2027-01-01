@@ -286,9 +286,6 @@ export async function runWorldCliCommand(
     configPath,
     explicitUrl: explicitWorldUrl,
   });
-  const agentCfg = agentId
-    ? loadEmaAgentConfig(agentId, { globalConfigPath: conn.configPath ?? configPath })
-    : null;
 
   const requestWorldOverHttp = (routePath: string, init: RequestInit = {}) =>
     requestWorldHubEndpoint(conn, routePath, init, {
@@ -402,6 +399,10 @@ export async function runWorldCliCommand(
       );
     }
 
+    if (agentId && /\/actions\/message\.(?:post|reply)(?:[?#]|$)/i.test(targetPath) &&
+        ![payloadObj.channelId, payloadObj.parentItemId, payloadObj.replyToMsgId].some(v => typeof v === "string" && v.trim())) {
+      throw new Error("--agent identifies the sender. Specify --channel, channelId or a reply target.");
+    }
     if (mediaSpecs.length === 1) {
       payloadObj.attachment = readLocalMediaAttachment(mediaSpecs[0]);
     }
@@ -415,14 +416,12 @@ export async function runWorldCliCommand(
       payloadObj.senderName = flagSenderName;
       payloadObj.actorName = flagSenderName;
     }
-    if (agentCfg) {
-      if (!payloadObj.sender) payloadObj.sender = agentCfg.agent.id;
-      if (!payloadObj.senderName) payloadObj.senderName = agentCfg.agent.name;
-      if (!payloadObj.actorId) payloadObj.actorId = `actor:${agentCfg.agent.id}`;
-      if (!payloadObj.actorName) payloadObj.actorName = agentCfg.agent.name;
-      const destination = /^\/world\/([^/]+)\//.exec(targetPath)?.[1];
-      const channel = destination && agentCfg.world[destination]?.channelId;
-      if (!payloadObj.channelId && channel) payloadObj.channelId = channel;
+    if (agentId) {
+      const { agent } = loadEmaAgentConfig(agentId, { globalConfigPath: conn.configPath ?? configPath });
+      if (!payloadObj.sender) payloadObj.sender = agent.id;
+      if (!payloadObj.senderName) payloadObj.senderName = agent.name;
+      if (!payloadObj.actorId) payloadObj.actorId = `actor:${agent.id}`;
+      if (!payloadObj.actorName) payloadObj.actorName = agent.name;
     }
 
     const result = await postWorldAction(requestWorldOverHttp, targetPath, payloadObj, burstMessages, flagDelayMs);

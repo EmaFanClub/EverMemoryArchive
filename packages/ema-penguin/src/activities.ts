@@ -1,9 +1,12 @@
 import { cognitionFor, type CognitionProfile, type EmaCognitionConfig } from "@prism-shadow/ema-cognition/profile.js";
 import { parseReadingOptions, type ReadingOptions } from "@prism-shadow/ema-world/reading/options.js";
 import { requireNonEmptyString, type RouteKey } from "@prism-shadow/ema-core/config.js";
+import { activityFile } from "@prism-shadow/ema-action/delivery-store.js";
+import { readActivityStoreSnapshot } from "@prism-shadow/ema-action/activity-archive.js";
+import { getLocalTimeParts } from "@prism-shadow/ema-budget/local-clock.js";
 import { parseRouteKey } from "@prism-shadow/ema-world/settings.js";
 import type { Cadence } from "@prism-shadow/ema-cognition/attention.js";
-import type { QuietPolicyConfig } from "@prism-shadow/ema-action/quiet-policy.js";
+import { validateQuietPolicyConfig, type QuietPolicyConfig } from "@prism-shadow/ema-action/quiet-policy.js";
 
 export interface EmaPersonaActivityConfig extends Cadence, RouteKey, ReadingOptions {
   /** Explicit opt-in for a single pinned channel; never inferred from persona or world. */
@@ -24,6 +27,39 @@ export interface EmaPersonaActivityConfig extends Cadence, RouteKey, ReadingOpti
 
 export interface EmaActivitiesConfig {
   personas: Record<string, EmaPersonaActivityConfig>;
+}
+
+export function activityRoute(pin?: EmaPersonaActivityConfig): RouteKey | undefined {
+  if (!pin) return;
+  return { world: pin.world.trim(), channelId: pin.channelId.trim(), scope: pin.scope.trim() };
+}
+
+export function activitySettings(pin?: EmaPersonaActivityConfig) {
+  return {
+    pinnedRoute: activityRoute(pin),
+    policy: validateQuietPolicyConfig({ mode: "advisory", ...pin?.quietPolicy }),
+  };
+}
+
+export function activityHistory(directory: string | undefined, pin?: EmaPersonaActivityConfig) {
+  const empty = { dreamJournal: [], status: null };
+  try {
+    if (!directory) return { state: "empty", ...empty };
+    const { policy, pinnedRoute } = activitySettings(pin);
+    const { dayStartMs, dayEndMs } = getLocalTimeParts(Date.now(), policy.timeZone);
+    const saved = readActivityStoreSnapshot(activityFile(directory), dayStartMs, dayEndMs, pinnedRoute);
+    if (!saved) return { state: "empty", ...empty };
+    const { personaSentTodayCount, targetUnansweredStreak, targetLastInboundAtMs, lastActiveRoute } = saved.deliveryStats;
+    return {
+      state: "ready", dreamJournal: saved.recentJournal,
+      status: {
+        journalCount: saved.journalCount,
+        personaSentTodayCount, targetUnansweredStreak, targetLastInboundAtMs, lastActiveRoute,
+        pinnedRoute: pinnedRoute ? { ...pinnedRoute, label: pin?.label } : null,
+        quietPolicy: policy,
+      },
+    };
+  } catch { return { state: "read_error", ...empty }; }
 }
 
 function cadence(entry: Record<string, unknown>, field: string, source: string): Cadence {

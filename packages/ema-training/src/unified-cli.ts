@@ -618,6 +618,7 @@ export async function trainFromConfig(options: {
     deployedMemoryIndex,
     {
       protagonistName: artifact.protagonistCharacter,
+      personaToml: cfg.parsedToml,
     },
   );
   fs.writeFileSync(cfg.agentsMdPath, agentsMdContent, "utf8");
@@ -627,6 +628,7 @@ export async function trainFromConfig(options: {
     const syncRes = syncCompanionAgentState({
       personality: trainer.personality,
       memoryIndex: deployedMemoryIndex,
+      personaToml: cfg.parsedToml,
       agentId: cfg.agentId,
       protagonistName: artifact.protagonistCharacter,
       thinkingLevel: cfg.training.studentThinkingLevel,
@@ -878,6 +880,7 @@ export function managePersonaFromConfig(options: {
       : [];
     const agentsMd = renderCompanionAgentsMd(personality, memoryIndex, {
       protagonistName: cfg.protagonistCharacter,
+      personaToml: cfg.parsedToml,
       preservedProtocolBlocks: existingRepoBlocks,
     });
     fs.writeFileSync(cfg.agentsMdPath, agentsMd, "utf8");
@@ -885,6 +888,7 @@ export function managePersonaFromConfig(options: {
     const syncRes = syncCompanionAgentState({
       personality,
       memoryIndex,
+      personaToml: cfg.parsedToml,
       agentId: cfg.agentId,
       protagonistName: cfg.protagonistCharacter,
       thinkingLevel: cfg.training.studentThinkingLevel,

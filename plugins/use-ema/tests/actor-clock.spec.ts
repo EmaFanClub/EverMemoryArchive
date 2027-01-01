@@ -1,17 +1,20 @@
 import { contact } from "../../ema-world-qqbot/src/contact.js";
-const local=(world:string)=>world==="qqbot"?{contact}:undefined;
-import { contextSink, createInbox } from "../src/services/inbox-receipts.js";
-import { contactFor } from "../src/services/shared-turn.js";
+const qq = { contact: contact("app") };
+const local = (world: string) => world === "qqbot" ? qq : undefined;
+import { contextSink, createInbox } from "@prism-shadow/ema-actor/receipts.js";
+import { contactFor } from "@prism-shadow/ema-actor/shared-turn.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
-import { openTextWorld } from "../src/services/text-world.js";
+import { openTextWorld } from "@prism-shadow/ema-actor/text-world.js";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { managedAt } from "./actor-tools.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { hash } from "node:crypto";
-import type { ActorBinding } from "@prism-shadow/ema-actor";
-import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
-import { startActor, type ActorPort } from "../src/services/actor-host.js";
+import type { ActorBinding } from "@prism-shadow/ema-actor/clock.js";
+import { acquireRuntimeLease, readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
+import { startActor, type ActorPort } from "@prism-shadow/ema-actor/host.js";
 import { actorFrame } from "@prism-shadow/ema-memory";
 import { actorCurrent, ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
 import { HD0World } from "../../ema-world-room-hd0/runtime/world.mjs";
@@ -21,10 +24,10 @@ const now = 1800000000;
 let home: string, binding: ActorBinding;
 let stop: (() => Promise<void>) | undefined;
 let port: ActorPort, status: {attention:string; nextAt:number};
-function frame(port?: ActorPort) {
+function frame() {
   const at = Date.now();
   return actorFrame(binding, at, undefined, undefined, undefined, {
-    recorded: readEpisodes(home, binding, at), current: actorCurrent(binding, at, port?.body()),
+    recorded: readEpisodes(home, binding, at),
   });
 }
 const decision = vi.fn(async (v:any) => {
@@ -102,15 +105,44 @@ it("resuming a finished lease yields one receipt and no extra decision before th
   expect(readRuntimeCheckpoint(home)).toMatchObject({dwelling:{cups:[0,150]}});
   const resumed = await boot();
   await vi.advanceTimersByTimeAsync(11000);
-  const current = frame(resumed);
-  expect(current.recorded?.events.map(e => e.action)).toEqual(["brew"]);
-  expect(current.current?.place).toBe("table");
+  expect(frame().recorded?.events.map(e => e.action)).toEqual(["brew"]);
+  expect(actorCurrent(binding, Date.now(), resumed.body())?.place).toBe("table");
   expect(decision).toHaveBeenCalledTimes(1);
   expect(status.nextAt).toBe(now + 65);
   await vi.advanceTimersByTimeAsync(2000);
   expect(decision).toHaveBeenCalledTimes(2);
   await stop!();
   expect(readRuntimeCheckpoint(home)).toMatchObject({dwelling:{current:null}});
+});
+
+it("keeps one actor clock and the original notebook across a change of residence",()=>{
+  function sql(command: string) {
+    const db = new DatabaseSync(join(home, "writer.sqlite"));
+    try { db.exec(command); } finally { db.close(); }
+  }
+  const scene={habitat:{at:"desk"},bookmarks:{novel:{at:32}}};
+  const visit=(name:string|null,run:(writer:ReturnType<typeof acquireRuntimeLease>)=>void)=>{
+    const writer=acquireRuntimeLease(home, undefined, name);
+    try { run(writer); } finally { writer.close(); }
+  };
+  visit("hd0",w=>w.commit(scene,{next:1,memo:"old note"}));
+  sql("CREATE TRIGGER no_world BEFORE UPDATE OF world ON checkpoint BEGIN SELECT RAISE(ABORT,'world touched'); END;");
+  visit(null,w=>{
+    expect(w.read()).toEqual({next:1,pending:false,errors:0});
+    w.commit(undefined,{next:2,pending:true,memory:"rain"});
+  });
+  sql("DROP TRIGGER no_world");
+  visit("garden",w=>{
+    expect(w.world).toBeUndefined();
+    expect(w.read()).toEqual({next:2,pending:true,errors:0,memory:"rain"});
+    w.commit({pot:{water:4}},{next:3,memory:"sun"},{memo:"garden note"});
+  });
+  visit("hd0",w=>{
+    expect(w.world).toEqual(scene);
+    expect(w.read()).toMatchObject({next:3,memory:"sun",memo:"old note"});
+    w.commit({...scene,habitat:{at:"shelf"}},{next:4},{});
+  });
+  expect(readRuntimeCheckpoint(home, undefined, "garden")).toMatchObject({next:4,pot:{water:4},memo:"garden note"});
 });
 
 it("does not reuse a receipt id from a previously managed writer or reset a missing checkpoint", async () => {
@@ -176,7 +208,7 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
   save("grant",grant);
   const channel="qqbot:group:pair", world="qqbot";
   const latestCfg:any={personasDir:home,activities:{personas:{iris:{world,channelId:channel,allowRouteDrift:false}}},
-    world:{dataDir:".",bindings:{qqbot:"iris"},sections:{qqbot:{app_id:"app",default_persona:"iris",observer_groups:["group"],
+    world:{dataDir:".",bindings:{qqbot:"iris"},sections:{qqbot:{observer_groups:["group"],
       observer_group_map:{pair:"group"},observer_user_map:{official:"101"},observer_bot_user_id:"202"}}}};
   const resolve=()=>({personaId:"iris",latestCfg});
   const actor=await boot(async (q:any)=>{
@@ -185,7 +217,7 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
     await q.room("rest",{},()=>{});
     return {speech:""};
   },60);
-  const actors={local,status:()=>({state:"online" as const}),space:()=>spaces,port:()=>actor};
+  const actors={local,status:()=>({state:"online" as const}),managed:managedAt(spaces),port:()=>actor};
   const sink=contextSink(world,resolve,home,new ContextPerception(),actors);
   const signal={channel,sender:"obs:101",reason:"reply-unavailable" as const};
   expect(sink(signal)).toBeUndefined();
@@ -197,7 +229,7 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
   sink(signal)!.supersede();
   sink(signal)!.release!();
   expect(sink(signal)).toBeDefined();
-  const inbox=createInbox(resolve,home,actors);
+  const inbox=createInbox(home,actors);
   const stage=(stage:"queued"|"submitted"|"done")=>inbox.record({stage,ref:"in",at:Date.now(),
     actor:"iris",basis:"contact",mode:"prompt",queued:now*1000,count:1});
   stage("queued");

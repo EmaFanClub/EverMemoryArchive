@@ -30,13 +30,13 @@
 
 ## 📦 Packages in this Repository
 
-[EMA](packages/ema) defines the public entry points. Implementation lives in the [private workspace packages](specs/ARCHITECTURE.md#2-monorepo-package-topology) included at build time. [Penguin plugins and CLI extensions](plugins/) use the public API.
+The [EMA application](packages/ema/src/main.ts) and [CLI](packages/ema/src/cli/bin.ts) use the same [workspace capabilities](specs/ARCHITECTURE.md#2-monorepo-package-topology). The Penguin plugin includes the application. The published command package has no library exports.
 
 | Package                                     | Path               | Description                                                                                                                                 |
 | ------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`@prism-shadow/EverMemoryArchive`](packages/ema) | `packages/ema` | The [`ema` command](packages/ema/src/cli/bin.ts) only. No library exports. |
+| [`@prism-shadow/EverMemoryArchive`](packages/ema) | `packages/ema` | [Application lifecycle](packages/ema/src/main.ts) for the host; [`ema` command](packages/ema/src/cli/bin.ts) for the terminal. |
 | [Workspace capabilities](specs/ARCHITECTURE.md#2-monorepo-package-topology) | `packages/ema-*` | Private packages used directly by the CLI and plugins. For example, [World](packages/ema-world) provides the [Party listener](packages/ema/PARTY.md). |
-| [`@penguinharness/use-ema`](plugins/use-ema) | `plugins/use-ema` | Runs companions and Worlds in Penguin. Owns the EMA API, permissions, management commands and skills. |
+| [`@penguinharness/use-ema`](plugins/use-ema) | `plugins/use-ema` | Loads EMA in Penguin and connects the API, permissions, management commands and skills. |
 | [`@penguinharness/ema-studio`](plugins/ema-studio) | `plugins/ema-studio` | Optional `ema` workbench for creation, private chat and management. [Studio voice and local Live2D](plugins/ema-studio/STAGE.md). |
 | World plugins | `plugins/ema-world-*` | Optional [HD0 residence](plugins/ema-world-room-hd0), [Room visitor](plugins/ema-world-room), [Real World](plugins/ema-world-real), [VRChat](plugins/ema-world-vrc), [QQ](plugins/ema-world-qqbot), [Bilibili](plugins/ema-world-bilibili) and [Web](plugins/ema-world-web). |
 | Persona plugins | `plugins/ema-persona-*` | Character cards for [Aoi Rei](plugins/ema-persona-aoi-rei) and [Sakana](plugins/ema-persona-sakana). |

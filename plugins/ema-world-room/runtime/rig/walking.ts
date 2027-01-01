@@ -1,6 +1,6 @@
 import type { Vector3 } from "three";
-import type { GroundPoint, MotionSample, Pair } from "../contracts/actor.ts";
-import type { ActorPose } from "../contracts/pose.ts";
+import type { GroundPoint, MotionSample, Pair } from "../contracts/body.ts";
+import type { BodyPose } from "../contracts/pose.ts";
 import type { FootAnchor, GaitMemory, WalkFrame } from "../contracts/motion.ts";
 
 interface WalkingInputs {
@@ -43,7 +43,7 @@ export function createWalking({ deckFoot, bodies = [{}, {}] }: WalkingInputs) {
     ground: (point: GroundPoint) => number,
     id: number,
   ): WalkFrame {
-    const { slot: j, actor: w, owner, now, feetLocked } = sample;
+    const { slot: j, body: w, owner, now, feetLocked } = sample;
     let g = bodies[j].stride;
     const dt = g ? now - g.t : 0,
       b = yaw(w.yaw),
@@ -197,7 +197,7 @@ export function createWalking({ deckFoot, bodies = [{}, {}] }: WalkingInputs) {
     const swing = clamp(diff / (2 * reachLength * walk.halfReach), -1, 1);
     return { feet, swing, lean: g.lean, run: g.flow };
   }
-  function balance(f: ActorPose, { slot: j, now }: MotionSample, walk: WalkFrame): ActorPose {
+  function balance(f: BodyPose, { slot: j, now }: MotionSample, walk: WalkFrame): BodyPose {
     const style = walkStyle;
     const flex = (style.supportFlexDeg * PI) / 180;
     const length = Math.sqrt(

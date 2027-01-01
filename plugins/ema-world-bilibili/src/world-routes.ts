@@ -2,7 +2,7 @@ import {
   createTemporalEnvelope, type EmaActionDoc, type EmaChannelItem, type EmaNode,
   type EmaTemporalEnvelope,
 } from "@prism-shadow/ema-world/channel.js";
-import type { EmaActor, EmaInput, EmaRouteContext, EmaWorldPart, Id } from "@prism-shadow/ema-world";
+import type { WorldCaller, EmaInput, EmaRouteContext, EmaWorldPart, Id } from "@prism-shadow/ema-world";
 import type { BilibiliChannel, BilibiliDispatchRecord, BilibiliRateLimitConfig } from "./types.js";
 import type { BilibiliBrowseFeedOptions, BilibiliBrowseFeedResult } from "./login.js";
 import type { BilibiliInteraction } from "./world-outbound.js";
@@ -46,7 +46,7 @@ export interface BilibiliRouteHost extends Pick<BilibiliAuthMediaController, "in
   cancelQrLoginForWorkbench(): Promise<BilibiliAuthStatus>;
   logoutWorkbenchAuth(): Promise<BilibiliAuthStatus>;
   browseFeedViaBrowser(options?: BilibiliBrowseFeedOptions): Promise<BilibiliBrowseFeedResult>;
-  interact(actor: EmaActor, id: Id, ...args: unknown[]): BilibiliInteraction;
+  interact(caller: WorldCaller, id: Id, ...args: unknown[]): BilibiliInteraction;
 }
 
 export async function dispatchBilibiliActionEndpoint(
@@ -115,13 +115,13 @@ export async function dispatchBilibiliActionEndpoint(
     }
   }
 
-  const actor: EmaActor = (body.actor as EmaActor) || {
+  const caller: WorldCaller = (body.actor as WorldCaller) || {
     id: (body.actorId as string) || "actor:bilibili-endpoint",
     agentId: host.env.PENGUIN_AGENT_ID || "emafanclub_ema_dev",
     session: (body.session as string) || "session-bilibili-endpoint",
   };
 
-  const dispatch = await host.interact(actor, action, body).completion;
+  const dispatch = await host.interact(caller, action, body).completion;
 
   return {
     success: true,

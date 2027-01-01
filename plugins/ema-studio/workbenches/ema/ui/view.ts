@@ -1,11 +1,8 @@
+import type { StudioEditAction, StudioResult } from "@prism-shadow/ema-transcript/studio.js";
+
 export type Companion = { id: string; name: string; label: string; current: boolean; avatar?: string };
 export type RosterEntry = Companion & { source?: { machineId: string; label: string } };
 
-export const studioEditActions = [
-  "create", "import", "voice", "persona", "origin", "memory", "world", "budget",
-  "workspace", "model", "activity", "tone", "reset",
-] as const;
-export type StudioEditAction = typeof studioEditActions[number];
 export type StudioAction = StudioEditAction | "example"
   | "spending" | "archive" | "trajectory" | "routine" | "worldStatus" | "training" | "showOs";
 
@@ -21,10 +18,9 @@ export type TeacherRow = {
   turn?: string;
   tool?: "等待执行" | "执行中" | "已完成" | "已中断" | "失败" | "结果未确认";
 };
-export type StudioTarget = { page: "create" | "voice" } | { page: "budget" | "persona"; id: string };
+export type StudioTarget = { page: "create" } | { page: "budget" | "persona"; id: string };
 export type StudioFields = Readonly<Record<string, string | number | boolean>>;
-export type StudioEdit = { action: StudioEditAction; persona?: string; fields: StudioFields };
-export type StudioResult = { state: "saved" | "cancelled"; text: string; name?: string; oldName?: string; before?: string; after?: string };
+export type StudioEdit = { action: string; persona?: string; fields: StudioFields };
 export type StudioSettled = (result?: StudioResult, error?: string) => void;
 export type StudioProposal = {
   key: string;

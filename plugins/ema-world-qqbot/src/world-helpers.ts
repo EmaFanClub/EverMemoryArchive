@@ -42,12 +42,7 @@ export interface QQBotWorldOptions {
   onObserverFaceLateMatch?: (match: {
     messageId: string;
     channelId: string;
-    senderId: string;
-    senderName: string;
-    summary: string;
     attachment: EmaAttachment;
-    timestamp: number;
-    targetPersona?: string;
   }) => void | Promise<void>;
   /** Optional error callback for async webhook/gateway dispatch failures. */
   onError?: (err: Error) => void;
@@ -145,7 +140,7 @@ export function resolveQQBotTargetPersona(
     );
   }
   throw new Error(
-    `[EMA QQBot Routing] Multiple personas exist (${importedPersonas.join(", ")}) and no default_persona or persona_by_openid mapping is configured for '${channelId}'.`,
+    `[EMA QQBot Routing] Multiple personas exist (${importedPersonas.join(", ")}) and no world.bindings.qqbot or persona_by_openid mapping is configured for '${channelId}'.`,
   );
 }
 

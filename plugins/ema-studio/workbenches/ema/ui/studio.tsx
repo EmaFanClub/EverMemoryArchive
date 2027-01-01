@@ -63,16 +63,6 @@ function Editors() {
       <PanelHeader kind="editor" />
       <div id="studio-edit-body" />
     </section>
-    <form id="voice-service" className="studio-form">
-      <p>这台 Penguin 上的伙伴共用 MiniMax 语音密钥。请在这里填写，不要发到聊天里。语音合成按服务商标准计费。</p>
-      <p role="status" />
-      <Input type="password" aria-label="MiniMax API Key" autoComplete="off" required maxLength={2048} hidden />
-      <footer>
-        <Button id="voice-link" type="submit" variant="primary" hidden>保存密钥</Button>
-        <Button id="voice-unlink" hidden>移除密钥</Button>
-        <Button id="voice-confirm" variant="danger" hidden>确认移除</Button>
-      </footer>
-    </form>
     <form id="companion-tone" className="studio-form">
       <p data-current />
       <Input name="voice_id" label="公开音色 ID" type="text" autoComplete="off" maxLength={128} />
@@ -177,7 +167,7 @@ function Composer({ actions }: { actions: StudioActions }) {
         <Button id="teacher-stop" size="sm" hidden>停止</Button>
         <Button id="teacher-reconnect" size="sm" hidden>重新连接</Button>
         <div className="model-picker-wrap" id="model-picker-wrap">
-          <Button id="model-trigger" className="model-trigger" variant="ghost" size="sm" aria-controls="model-dropdown">
+          <Button id="model-trigger" variant="ghost" size="sm" aria-controls="model-preference">
             <span id="model-trigger-label" className="model-trigger-label">加载模型…</span>
             <ChevronDown className="model-trigger-caret" size={12} />
           </Button>
@@ -201,7 +191,5 @@ export function mountStudio(actions: StudioActions): StudioView {
     </>);
     composer.render(<Composer actions={actions} />);
   });
-  // Input sets aria-required only; voice-setup uses native reportValidity().
-  document.querySelector<HTMLInputElement>("#voice-service input")!.required = true;
   return { renderThread, renderCompanionThread, renderReceipt, renderApprovals, renderRoster: mountRoster(actions) };
 }

@@ -15,7 +15,7 @@
         <h1>现实世界</h1>
         <small>EMA &nbsp; / &nbsp; REAL WORLD</small><span class="safe">只读接口</span>
       </header>
-      <section id="sky" aria-label="已保存的现实环境">
+      <section id="sky" aria-label="城市中心查询">
         <svg viewBox="0 0 960 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
           <defs>
             <linearGradient id="air" x2=".8" y2=".9">
@@ -53,91 +53,34 @@
           />
         </svg>
         <div>
-          <p id="zone"></p>
-          <b id="time">--:--</b>
-          <p id="summary">正在读取配置…</p>
+          <b>查找城市中心</b>
+          <p>只查询，不会自动选择、保存或授权。</p>
         </div>
       </section>
       <div class="grid">
         <section>
-          <h2>环境来源</h2>
-          <form id="settings">
-            <label
-              >时区<input
-                id="tz"
-                list="zones"
-                required
-                maxlength="70"
-                placeholder="Asia/Shanghai"
-                autocomplete="off" /></label
-            ><datalist id="zones"></datalist>
-            <label
-              >室外数据<select id="mode">
-                <option value="off">不接入 · 仅可申请时间</option>
-                <option value="manual">手动输入 · 不联网</option>
-                <option value="model">城市天气 · Open-Meteo</option>
-              </select></label
-            >
-            <div id="manual" hidden>
-              <label
-                >天气<select id="condition">
-                  <option value="clear">晴</option>
-                  <option value="cloudy">多云</option>
-                  <option value="fog">雾</option>
-                  <option value="rain">雨</option>
-                  <option value="snow">雪</option>
-                  <option value="storm">雷雨</option>
-                </select></label
-              >
-              <div class="row">
-                <label
-                  >室外温度 °C<input
-                    type="number"
-                    id="temp"
-                    min="-90"
-                    max="65"
-                    step="0.1"
-                    required /></label
-                ><label
-                  >相对湿度 %<input type="number" id="humidity" min="0" max="100" step="1" required
-                /></label>
-              </div>
-            </div>
-            <div id="model" hidden>
-              <label
-                >城市名（不填地址）<span class="row"
-                  ><input
-                    id="query"
-                    maxlength="45"
-                    placeholder="搜索城市"
-                    autocomplete="off"
-                  /><button type="button" id="search">查找城市</button></span
-                ></label
-              ><label>选定城市<select id="city"></select></label>
-              <p>
-                查找时只发送城市名。保存后，获得授权的世界读取天气或室外温湿度时才会查询城市中心的气象模型。约
-                15 分钟刷新，不获取设备定位。
-              </p>
-              <p>
-                <a href="https://open-meteo.com/" target="_blank" rel="noreferrer"
-                  >Weather data by Open-Meteo</a
-                >
-                · GeoNames · 免费接口仅供非商业使用
-              </p>
-            </div>
-            <p>
-              时间跟随真实时钟，不随房间加速。还没有室内传感器，室温由房间模拟。切换来源、城市或时区会撤销受影响的授权。
-            </p>
+          <h2>按城市名查询</h2>
+          <form id="lookup">
+            <label for="query">城市名（不填地址）</label>
             <div class="row">
-              <button id="save" class="strong" type="submit">保存配置</button
-              ><span id="saved" role="status"></span>
+              <input id="query" minlength="2" maxlength="45" autocomplete="off" required />
+              <button id="search" class="strong" type="submit">查找城市</button>
             </div>
           </form>
+          <p>点击查询才会将城市名发送至 Open-Meteo。不会读取设备定位。</p>
+          <p id="warning" role="alert"></p>
+          <ul id="results" aria-live="polite"></ul>
+          <p>
+            <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather data by Open-Meteo</a>
+            · GeoNames · 免费接口仅供非商业使用
+          </p>
         </section>
         <section>
+          <h2>使用查询结果</h2>
+          <p>在 Penguin 的「设置 → 插件 → EMA · 现实世界」选择城市天气，填写所选城市名、中心纬度和经度。保存后重启服务。</p>
+          <p>只想离线使用？在同一设置中选择手动输入。默认不接入室外数据。</p>
           <h2>世界权限</h2>
-          <p>请到 EMA 工坊 → 世界 → 访问权限，查看申请、授权或撤销。这里仅设置环境来源。</p>
-          <p id="warning" role="alert"></p>
+          <p>请到 EMA 工坊的世界访问权限中审批申请或撤销授权。只有获得授权的世界读取时才会请求对应天气数据。</p>
         </section>
       </div>
       <footer>

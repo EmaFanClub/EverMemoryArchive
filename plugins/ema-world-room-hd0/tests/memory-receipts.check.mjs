@@ -11,7 +11,7 @@ const { explain } = await import("../../ema-world-room/runtime/client/trajectory
 const roomRows=r=>readTrajectory(r.batch(r.now-T)).rows.reverse();
 const history=r=>archive(r.l.home,r.now).rows.map(x=>[x.action,x.result]);
 
-// Bind the writer before opening the actor, including on restart.
+// Bind the writer before opening the resident, including on restart.
 function withOwner(run){
   return withRoom(r=>run(r,{
     episodes:(ms=r.now*1000)=>readEpisodes(r.l.home,r.l.binding,ms).events,
@@ -254,7 +254,7 @@ test("entry takes effect before page end; reading does not settle the last job a
   const {next}=await dimLamp(r,{async follow(view){
     const initial=await view.room("read",{},()=>{});
     // A spread that ends after the first minute wakes the resident next second.
-    l.schedule(r.now,421);
+    l.observer.actionStarted(r.now,421);
     assert.equal(l.next,r.now+421);
     l.r.line=l.r.lines.length-1;
     l.r.clock=1000;

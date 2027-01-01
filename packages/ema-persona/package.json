@@ -6,9 +6,12 @@
   "sideEffects": false,
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./card.js": "./dist/card.js",
     "./dreaming/micro-dream.js": "./dist/dreaming/micro-dream.js",
     "./personality.js": "./dist/personality.js",
+    "./snapshot.js": "./dist/snapshot.js",
     "./state.js": "./dist/state.js",
+    "./store.js": "./dist/store.js",
     "./sync.js": "./dist/sync.js"
   },
   "scripts": {
@@ -20,9 +23,11 @@
     "smol-toml": "^1.9.1"
   },
   "devDependencies": {
-    "@prism-shadow/ema-actor": "workspace:*",
+    "@prism-shadow/ema-action": "workspace:*",
     "@prism-shadow/ema-cognition": "workspace:*",
+    "@prism-shadow/ema-core": "workspace:*",
     "@prism-shadow/ema-memory": "workspace:*",
-    "@prism-shadow/ema-penguin": "workspace:*"
+    "@prism-shadow/ema-penguin": "workspace:*",
+    "@prism-shadow/ema-transcript": "workspace:*"
   }
 }

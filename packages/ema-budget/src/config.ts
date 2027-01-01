@@ -1,6 +1,5 @@
 import { DEFAULT_BUDGET_POLICY, validateBudgetPolicyConfig, type EmaBudgetPolicyConfig } from "./pricing-policy.js";
 
-// One spelling for both directions. Defaults, value bounds and pricing stay in the policy.
 const fields = {
   mode: "mode",
   timeZone: "time_zone",
@@ -26,8 +25,4 @@ export function parseBudgetConfig(raw: unknown): EmaBudgetPolicyConfig | undefin
   return validateBudgetPolicyConfig(Object.fromEntries(keys
     .filter(key => typeof entry[fields[key]] === typeof DEFAULT_BUDGET_POLICY[key])
     .map(key => [key, entry[fields[key]]])));
-}
-
-export function encodeBudgetConfig(policy: EmaBudgetPolicyConfig) {
-  return Object.fromEntries(keys.map(key => [fields[key], policy[key]]));
 }

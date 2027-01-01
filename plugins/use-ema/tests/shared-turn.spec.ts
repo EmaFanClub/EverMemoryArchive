@@ -1,18 +1,19 @@
 import { contact } from "../../ema-world-qqbot/src/contact.js";
-const local=(world:string)=>world==="qqbot"?{contact}:undefined;
-const actors={local,status:()=>({state:"unmanaged" as const}),port:()=>undefined,space:()=>undefined};
+const qq = { contact: contact("example") };
+const local = (world: string) => world === "qqbot" ? qq : undefined;
+const actors={local,status:()=>({state:"unmanaged" as const}),port:()=>undefined,managed:()=>undefined};
 import {it,expect} from "vitest";
 import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import { hash } from "node:crypto";
-import { actorBinding } from "../src/services/actor-binding.js";
+import { actorBinding } from "@prism-shadow/ema-actor/binding.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
 import { actorFrame, actorProjection } from "@prism-shadow/ema-memory";
-import {contactFor,contactTurn,encounter,sharedAccess,sharedRecall} from "../src/services/shared-turn.js";
+import {contactFor,contactTurn,encounter,sharedAccess,sharedRecall} from "@prism-shadow/ema-actor/shared-turn.js";
 const channel="qqbot:group:groupLink",who="demo";
 const config:any={activities:{personas:{[who]:{channelId:channel,world:"qqbot",allowRouteDrift:false}}},
- world:{dataDir:".",bindings:{qqbot:who},sections:{qqbot:{default_persona:who,app_id:"example",observer_bot_user_id:"202",
+ world:{dataDir:".",bindings:{qqbot:who},sections:{qqbot:{observer_bot_user_id:"202",
  observer_groups:["group"],observer_group_map:{groupLink:"group"},observer_user_map:{official:"101"}}}}};
 it("same existing conversation: ACK-only invitation, observer reply, arrival, refusal, zero sends",async()=>{
  const root=mkdtempSync(join(tmpdir(),"ema-shared-route-")),dir=join(root,who);

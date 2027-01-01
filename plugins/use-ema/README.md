@@ -1,6 +1,6 @@
 # @penguinharness/use-ema
 
-**EMA service for Penguin.** Companions run without [EMA Studio](../ema-studio/README.md). Each active companion has an [observation clock](../../packages/ema-penguin/src/observation.ts). Observations and incoming messages share a [foreground session](../../packages/ema-actor/src/session.ts). A companion can receive World notices and use authorized actions without a home or Room. The World child hosts the active adapters; a paired visit starts Room on demand. See [startup and shutdown](../../docs/reference/boot.md).
+**EMA service for Penguin.** A companion can run without [Studio](../ema-studio/README.md), a residence or Room. [Incoming messages and private chat](../../packages/ema-actor/src/world.ts) share one session with [observations](../../packages/ema-actor/src/observation.ts). The host checks permissions. The Actor decides whether to speak or act; the World reports what actually happened. See [startup and shutdown](../../docs/reference/boot.md).
 
 ## First run in Penguin
 
@@ -10,7 +10,7 @@ A home is optional. To use [HD0](../ema-world-room-hd0/README.md), enable it as 
 
 ## Administrator CLI
 
-Administrators can also use these commands directly. Ema proposes edits in Studio instead.
+Set Penguin channel IDs (one per line) under **Penguin Settings → Plugins → EMA Service**, then reload EMA. Configure [QQ](../ema-world-qqbot/README.md), [Bilibili](../ema-world-bilibili/README.md) and [Web](../ema-world-web/README.md) on their own pages. Studio manages companion bindings and permissions, not credentials.
 
 - `penguin ema setup inspect` — list companions and mounted adapters. Inspect one with
   `penguin ema setup inspect qqbot`. No outbound probes, messages or synthesis.
@@ -25,8 +25,8 @@ Administrators can also use these commands directly. Ema proposes edits in Studi
   fixed estimate of 7.25 CNY/USD, rounded **down** to four USD decimals. Zero blocks autonomous
   spending. Other companions and project defaults are unchanged. If creation reports
   `budget_not_saved`, check the companion’s status, save the allowance and confirm any resume separately.
-- `penguin ema setup voice <id>` — inspect Studio synthesis. Given a configured MiniMax key,
-  choose a public voice ID with `--select "<voice-id>" --confirm`, or restore the default
+- `penguin ema setup voice <id>` — inspect Studio synthesis. With a MiniMax key in **EMA Service**,
+  choose a public voice ID with `--select "<voice-id>" --confirm`, or follow the server default
   with `--inherit --confirm`. This does not audition, change QQ, or validate the ID upstream.
 - `penguin ema setup bind <world> --persona <id> --confirm` — only a ready adapter
   with an unoccupied default. Re-read the active and saved target. This is not a delivery receipt.
@@ -52,9 +52,9 @@ and implement `setDefaultPersona` to support live default binding. Room is a sep
 
 ## Package Structure
 
-- [Plugin registration](src/index.ts) owns the API prefix `/api/plugins/@penguinharness/use-ema`, `/api/ema/mcp`, management commands and skills.
-- [ActorHost](src/services/actor-host.ts) restores each enabled companion. [WorldProcess](src/world-client.ts) runs the installed Worlds in a child process.
-- [Room](../ema-world-room/src/device.ts) checks its device pairing; the [service](src/children.ts) starts the visitor process on demand. Opening Studio does not grant access to a home.
+- [Plugin setup](src/index.ts) verifies installed extensions and starts [EMA](../../packages/ema/src/main.ts). Upgrade Studio, standalone Room and SDK callers with the service on the companion's host. The [operation table](src/routes/index.ts) defines the method, resource path and access policy; encode each path parameter once, never repeat it in the query or body.
+- Penguin authenticates [HTTP](src/routes.ts) users. The in-process [SDK](src/module.ts) trusts its caller: `handleWorkbenchRequest({ method: "GET", path: "/personas/mira" })` takes structured `query` and `body` separately. It returns 404 for HTTP-only operations. Never expose it as an authentication proxy.
+- [ActorHost](../../packages/ema-actor/src/host.ts) manages companions, their clocks and memory. [World](../../packages/ema-world/src/world-client.ts) starts with EMA; [Room](../../packages/ema-world/src/children.ts) starts on demand. See [startup and shutdown](../../docs/reference/boot.md).
 
 ## Build & Test
 

@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { ActorStore } from "@prism-shadow/ema-actor/store.js";
+import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
 import { buildWorldAgentTurnPrompt } from "@prism-shadow/ema-cognition/world-turn.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { evaluateBehavioralTurnQuality as quality, evaluateConversationRhythm } from "./quality.js";
@@ -19,7 +19,7 @@ function sourceSession(root: string) {
   if (process.env.EMA_FORK_SESSION_ID?.trim()) return process.env.EMA_FORK_SESSION_ID.trim();
   const agents = join(root, "projects", options.projectId, "agents");
   const persona = "sakana-kawaii";
-  const chat = new ActorStore(join(agents, "system_agent", "app", "data", "ema", "personas", persona)).head();
+  const chat = new ActorReader(join(agents, "system_agent", "app", "data", "ema", "personas", persona)).head();
   if (chat?.personaId && chat.personaId !== persona) throw Error("Unexpected actor identity");
   if (chat?.actorSession) {
     if (chat.actorSession.transport !== "penguin" || !chat.actorSession.handle) throw Error("No Penguin session");

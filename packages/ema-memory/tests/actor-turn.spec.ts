@@ -1,19 +1,19 @@
 import { it, expect, afterEach } from "vitest";
 import { hash } from "node:crypto";
 import { openSync,closeSync,mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import { ActorStore, ActorStoreError, historyWindow, type ActorMessage } from "@prism-shadow/ema-actor/store.js";
+import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
+import { ActorStoreError, historyWindow, type ActorMessage, type ActorSession } from "@prism-shadow/ema-transcript/reader.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { echoesPrivate } from "@prism-shadow/ema-action/private-quote.js";
 import { actorCurrent, type ActorEvent, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
-import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
+import { audienceScope, privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { actorFrame, actorProjection, type ActorFrame } from "../src/cognition/projection.js";
 import { recallMemory, sceneWindow } from "../src/cognition/recall.js";
 import { prepareEpisodes } from "../src/cognition/continuous-memory.js";
-import { actorEvidence, committedActorTurns, scanDialogue, type DialogueItem } from "@prism-shadow/ema-actor/evidence.js";
-import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorHistory, dialogueRow, evidence, memoryScope, sizeOf, suffix } from "../src/cognition/dialogue.js";
+import { actorEvidence, committedActorTurns, scanDialogue, type DialogueItem } from "@prism-shadow/ema-cognition/evidence.js";
+import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorHistory, dialogueRow, evidence, sizeOf, suffix } from "../src/cognition/dialogue.js";
 import { memoryCue, microDream, prepareMicroDream, recollect } from "../src/cognition/memory-association.js";
-import { runActorSession, type ActorSession } from "@prism-shadow/ema-actor";
 
 const now = 1790000000000, at = new Date(now).toISOString(), space = "studio:chat";
 const actor = "sample", project = "p", source = hash("sha256", "mock");
@@ -36,8 +36,8 @@ function fixture(legacy=true){
   const bind=()=>({directory:dir,persona:actor,space,source});
   const read=(time=now,input:unknown=body,grant=bind(),recorded?:ActorFrame["recorded"])=>{
     const experience:Episode[]=[];
-    const current=actorCurrent(grant,time,input,experience);
-    return actorFrame(grant,time,new ActorStore(dir).read(),undefined,undefined,{current,experience,recorded});
+    actorCurrent(grant,time,input,experience);
+    return actorFrame(grant,time,new ActorStore(dir).read(),undefined,undefined,{experience,recorded});
   };
   return {dir,bind,body,read};
 }
@@ -49,7 +49,8 @@ function lampReceipt(){
   }],scope,now);
 }
 it("a visit, a call and an incoming message never select another actor or erase context",()=>{
-  const frame=fixture().read();
+  const {bind,body,read}=fixture();
+  const frame=read();
   const events:ActorEvent[]=["message","arrival","clock","presence","call"];
   const views=events.map(e=>actorProjection(frame,e).context);
   expect(new Set(views).size).toBe(1);
@@ -59,7 +60,8 @@ it("a visit, a call and an incoming message never select another actor or erase 
   expect(view.included).toEqual(["dialogue","scene","activity","reflection","displayed"]);
   expect(echoesPrivate("留了书签",view.privateWords)).toBe(true);
   expect(echoesPrivate("夜色真好",view.privateWords)).toBe(false);
-  expect(frame.current?.page).toBe(3);
+  expect(actorCurrent(bind(),now,body)?.page).toBe(3);
+  expect(view.context).not.toContain('"current"');
   expect(frame.scenes).toEqual([{scene:"s",summary:"午后"}]);
   expect(views.join("")).not.toContain("excluded");
 });
@@ -135,9 +137,9 @@ it("recalls explicit facts and closed epochs without importing a mixed summary o
   expect(memory).not.toMatch(/excluded|rolled/);
 });
 it("rejects stale state and other projections",()=>{
-  const {body,read}=fixture();
+  const {bind,body,read}=fixture();
   const stale=read(now+121000);
-  expect(stale.current).toBeUndefined();
+  expect(actorCurrent(bind(),now+121000,body)).toBeUndefined();
   expect(stale.experience).toHaveLength(3);
   expect(read(now+86401000).experience).toHaveLength(0);
   for(const swap of [{actor:"other"},{space:"group"},{source:"wrong"},{at:now+60000}]){
@@ -182,7 +184,7 @@ it("keeps the source of each committed local pair without reclassifying Studio o
   const messages:ActorMessage[]=[];
   for(const route of [{world:"studio",channel:space},web,room]){
     expect(privateOrigin(route.world,route.channel)).toBe(route.world);
-    expect(memoryScope(route.world,route.channel)).toBe(space);
+    expect(audienceScope(route.world,route.channel)).toBe(space);
     const actorTurn=messages.length+1;
     messages.push({...visitor,role:"user",...route,text:route.world,actorTurn},
       {...self,role:"companion",...route,text:route===room?"":"好",actorTurn});
@@ -256,6 +258,7 @@ it("predicts positions only, then restores intact earlier words and corrections 
   expect(view.context).toMatch(/南站.*不能漏掉.*到时候见.*小春.*改在北站.*要出门/s);
   expect(view.context).not.toMatch(/杜撰|excluded|hidden-route/);
   expect(view.recalled).toEqual([1,2]);
+  expect(view.presented).toEqual([0,1,2,5]);
   expect(echoesPrivate("那到时候见",view.privateWords)).toBe(true);
   const active={id:"live",start:0,binding:"bound",transport:"penguin" as const,seen:6,recalled:view.recalled};
   const warm=actorProjection({...frame,dialogue:[]},"message",8200,dream,active);
@@ -269,6 +272,7 @@ it("predicts positions only, then restores intact earlier words and corrections 
   const late={...active,recalled:[1],late:[2,3] as [number,number]};
   const delta=actorProjection({...frame,dialogue:actorHistory(log,actor,now,here,late)},"message",8200,dream,late);
   expect(delta.context.split("北站")).toHaveLength(2);
+  expect(delta.presented).toEqual([2]);
   expect(delta.included).toEqual(["dialogue"]);
   const short=actorProjection(frame,"message",Buffer.byteLength(view.context)-1,dream);
   expect(short.context).not.toMatch(/南站|到时候见/);
@@ -320,15 +324,13 @@ it("keeps earlier picks known on a warm handle while their directory still cover
 });
 
 it("does not resend a known position when switching rooms moves the directory edge",async()=>{
-  const actor="a", limit=32*1024, target={transport:"penguin" as const,project,identity:actor};
+  const actor="a", limit=32*1024;
   const room=(key:string)=>({world:"qqbot",channel:"qqbot:group:"+key});
   const line=(i:number,text:string,key:string,time:number)=>({...room(key),role:"user",speaker:"player",
     senderName:"Q",text,actorTurn:i+1,at:new Date(time).toISOString()});
   const messages=Array.from({length:380},(_,i)=>line(i,"编号"+i+"x".repeat(120),"A",now-8*86400000));
-  const log={personaId:actor,agentId:actor,messages,actorSession:undefined as ActorSession|undefined};
-  const start=await runActorSession(log,target,async()=>({sessionId:"live"}));
-  start.commit(log);
-  const id=log.actorSession!.id, sent:boolean[]=[];
+  const log={personaId:actor,messages}, sent:boolean[]=[];
+  const active:ActorSession={id:"one",handle:"live",transport:"penguin",binding:actor,start:messages.length,seen:messages.length};
   for(const k of ["A","B","A"]){
     const here=room(k), index=k==="A"?65:67;
     messages.push(line(messages.length,"下一句",k,now));
@@ -336,17 +338,11 @@ it("does not resend a known position when switching rooms moves the directory ed
     const {visible}=actorProjection(frame,"message",limit);
     const plan=await microDream(log,actor,now,here,"下一句",async()=>JSON.stringify([index]),visible);
     expect(plan?.picks.map(p=>p.index)).toEqual([index]);
-    const turn=await runActorSession(log,target,async session=>{
-      const hand=recollect(log,actor,now,here,[index],visible);
-      const view=session.render("live",active=>{
-        expect(active).toMatchObject({id,handle:"live"});
-        const delta={...frame,dialogue:actorHistory(log,actor,now,here,active,limit)};
-        return actorProjection(delta,"message",limit,hand,active);
-      });
-      sent.push(view.included.includes("recalled"));
-      return {sessionId:"live"};
-    });
-    turn.commit(log);
+    const delta={...frame,dialogue:actorHistory(log,actor,now,here,active,limit)};
+    const view=actorProjection(delta,"message",limit,plan,active);
+    sent.push(view.included.includes("recalled"));
+    active.recalled=view.recalled;
+    active.seen=messages.length;
   }
   expect(sent).toEqual([true,true,false]);
 });
@@ -872,7 +868,7 @@ it("reads the Actor Store without creating it, mutating it or reviving an obsole
   const log=store.update({personaId:actor,agentId:actor,title:"",updatedAt:at,messages:[]},latest=>{
     latest.messages.push({...visitor,...route,id:"q",role:"user",text:"new"},
       {...self,...route,id:"a",role:"companion",text:""});
-    return true;
+    return "write";
   });
   writeFileSync(join(dir,"chat-session.json"),JSON.stringify(chat));
   const saved=readFileSync(store.file);
@@ -995,7 +991,8 @@ function separatedHistory(monthFrom=Infinity) {
 
 it("completes a cold view at its exact escaped size without spending the activity receipt",()=>{
   const {bind,body}=fixture(false),binding=bind(),experience:Episode[]=[];
-  const view={current:actorCurrent(binding,now,body,experience),experience,recorded:lampReceipt()};
+  actorCurrent(binding,now,body,experience);
+  const view={experience,recorded:lampReceipt()};
   const log={personaId:actor,messages:[{...visitor,text:"更早的暗号"},self,
     {...visitor,senderId:"other",text:"excluded"},self,{...visitor,text:"青瓷<&>🦌".repeat(180)},self,visitor,self]};
   const direct=actorProjection(actorFrame(binding,now,log,undefined,4096,view),"message",4096);
@@ -1010,6 +1007,7 @@ it("completes a cold view at its exact escaped size without spending the activit
   expect(full.context).not.toContain("excluded");
   expect(full.episodeKey).toBe(direct.episodeKey);
   expect(full.recalled).toEqual([1,5]);
+  expect(full.presented).toEqual([0,1,4,5,6,7]);
   expect(echoesPrivate("更早的暗号",full.privateWords)).toBe(true);
   expect(echoesPrivate("更早的暗号",direct.privateWords)).toBe(false);
 });
@@ -1021,6 +1019,7 @@ it.each(["escaped","clipped"])("charges the actual extra bytes of %s dialogue, n
   const view=(size:number)=>actorProjection({actor,experience:[],scenes:[],
     dialogue:actorHistory(log,actor,now,undefined,undefined,size)},"message",size);
   const direct=view(limit), exact=Buffer.byteLength(view(40*1024).context);
+  expect(direct.presented).toEqual([2,3]);
   let credit=0;
   await microDream(log,actor,now,undefined,"回忆",async(system,index,cue)=>{
     credit=Buffer.byteLength(system)+Buffer.byteLength(index+"\n眼前："+cue);

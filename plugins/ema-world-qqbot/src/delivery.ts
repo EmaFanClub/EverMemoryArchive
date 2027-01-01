@@ -1,7 +1,7 @@
 // Neither actor nor browser supplies an address, handle, project or HTTP target.
 // Only an operator-pinned route of the existing active plugin is eligible.
 import { postReceipt } from "@prism-shadow/ema-action";
-import type { ActorChannel, ContactOwner, ContactTarget } from "@prism-shadow/ema-penguin/observation.js";
+import type { ActorChannel, ContactOwner, ContactTarget } from "@prism-shadow/ema-actor/observation.js";
 import { audienceFor, configured, fields } from "./pin.ts";
 
 // Same wire boundary at selection, reservation and post. This is not a
@@ -21,12 +21,11 @@ export function outsideText(text: unknown): boolean {
 export const contactHour = (hour: number, anytime: unknown) => Number.isInteger(hour) && hour >= 0 && hour < 24 &&
   (anytime === true || hour >= 9 && hour < 22);
 
-export function routeFor(actor: string, config: unknown, status: unknown) {
-  const target = configured(actor, config), world = fields(fields(config)?.world);
-  const qq = fields(world?.qqbot);
+export function routeFor(appId: string, actor: string, config: unknown, status: unknown) {
+  const target = configured(appId, actor, config);
   const live = fields(status), permissions = live?.proactiveGroupPermissions;
   if (!target || live?.configured !== true || live.gatewayState !== "ready" || live.defaultPersona !== actor ||
-      String(live.appId) !== String(qq?.app_id) || !Array.isArray(permissions) ||
+      live.appId !== appId || !Array.isArray(permissions) ||
       permissions.some(row => {
         const permission = fields(row);
         return !permission || permission.channelId === target.channel && permission.status !== "allowed";
@@ -88,7 +87,7 @@ export function contactOptions(owner: Owner, now: number) {
 }
 
 // Both operations use public World routes. The actor cannot provide a path or recipient.
-export function privateChannel(actor: string, readGrant: () => unknown, config: () => unknown,
+export function privateChannel(appId: string, actor: string, readGrant: () => unknown, config: () => unknown,
   request: (path: string, init: RequestInit) => Promise<unknown>,
   prepareDelivery?: (target: Pick<ContactTarget, "world" | "channel">) =>
     (confirmed: boolean, at: number, receipt: string, text: string) => void,
@@ -101,7 +100,7 @@ export function privateChannel(actor: string, readGrant: () => unknown, config: 
     } catch { return; }
   }
   const grant = read();
-  if (!actor || !grant) return null;
+  if (!appId || !actor || !grant) return null;
   const ready = () => {
     const g = read();
     return g?.pin === grant.pin && g.anytime === grant.anytime;
@@ -109,13 +108,13 @@ export function privateChannel(actor: string, readGrant: () => unknown, config: 
   const inspect = async () => {
     if (!ready()) return;
     const live = await request("/world/qqbot/status", { method: "GET" });
-    const target = routeFor(actor, config(), live);
+    const target = routeFor(appId, actor, config(), live);
     if (!ready() || target?.pin !== grant.pin) return;
     return target;
   };
   const audience = () => {
     if (!ready()) return;
-    try { return audienceFor(actor, config(), grant); } catch { return; }
+    try { return audienceFor(appId, actor, config(), grant); } catch { return; }
   };
   const send = async (owner: Owner, text: string, started: number, medium: Medium | undefined,
     live: (time: number, verify?: () => unknown) => boolean): Promise<Status> => {

@@ -1,29 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import { parseSessionTraceTurns } from "@prism-shadow/ema-penguin/trace-parser.js";
 import {
   refreshDiscoveryShelf, readingRoute, readPageReceipts, recordPageReceipt, receivePlaceGuidance,
   DiscoveryShelf, type DiscoveryCard,
+  pageId,
 } from "@prism-shadow/ema-world/reading/index.js";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
-import { ReadingDesk, pageId } from "../src/services/reading.js";
-import { publishedInstance } from "../src/services/persona-store.js";
-import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-routes.js";
-import { currentOrigin, originRequest, withOrigin } from "../src/services/origin-store.js";
-import { getTrajectory } from "../src/services/trajectory.js";
-import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
-import { ActorActions } from "../src/services/actor-actions.js";
-import { getAgentStateDir } from "../src/shared.js";
+import { readingDesk, registerHubStickerAndSurfRoutes } from "@prism-shadow/EverMemoryArchive/world/hub-sticker-surf-routes";
+import { getTrajectory } from "@prism-shadow/ema-cognition/weekly-trail.js";
+import { dispatchWorldInputToAgentSession } from "@prism-shadow/ema-actor/world-dispatch.js";
+import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
+import { getAgentStateDir, publishedInstance } from "@prism-shadow/ema-penguin/paths.js";
 import { actorTools } from "./actor-tools.js";
-import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
-import { facets, type Taste } from "../src/companion-contract.js";
 
-vi.mock("../src/services/model-catalog.js", async (original) => ({
+vi.mock("@prism-shadow/ema-penguin/model-catalog.js", async (original) => ({
   ...(await original<object>()),
   resolvePenguinServerConnection: () => ({ baseUrl: "http://127.0.0.1:1", token: "" }),
 }));
@@ -54,9 +49,6 @@ const past = card(0, "第一册", "A"),
   skip = card(3, "搞笑段子", "A"),
   other = card(4, "月球", "C");
 const shelf = [past, skip, song, other, sequel];
-const reading: Taste = { facets: [...facets], skipGags: true, seek: [], skip: [] };
-const save = (dir: string, revision: number, taste = reading) =>
-  originRequest(dir, "POST", { id, revision, confirm: true, taste });
 function setup() {
   const root = mkdtempSync(join(tmpdir(), "ema-shared-"));
   scratch.push(root);
@@ -64,7 +56,6 @@ function setup() {
   mkdirSync(dir);
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: id }));
   writeFileSync(join(dir, "persona.toml"), '[persona]\nid="reader"\n');
-  expect(save(dir, 0).status).toBe(200);
   writeFileSync(join(dir, ".creation.json"), JSON.stringify({
     registered: true, instance: crypto.randomUUID(), syncResult: { personaId: id },
   }));
@@ -85,35 +76,14 @@ const stock = (dir: string) => refreshDiscoveryShelf(dir, pin, t, async () => ({
 }));
 
 afterEach(() => {
-  closeAllBudgetLedgers();
+
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 describe("one subject over time", () => {
-  it("an author's clarification has no invented start date, prior turn or new user message", () => {
-    const { dir } = setup();
-    const past = "我最近才开始喜欢看小说。";
-    const task =
-      "<Action>" +
-      past +
-      "</Action>\n<Input><Channel>room</Channel><Message>你好</Message></Input>";
-    const prompt = withOrigin(dir, task);
-    expect(prompt).toContain('source="author" kind="disposition"');
-    expect(prompt).toContain("爱读书");
-    expect(prompt).not.toContain("认识对方之前");
-    expect(prompt.endsWith(task)).toBe(true);
-    const transcript = [
-      { role: "user", text: prompt },
-      { role: "assistant", text: "你好呀" },
-    ]
-      .map((p) => JSON.stringify({ type: "model_msg", payload: { type: "text", ...p } }))
-      .join("\n");
-    expect(parseSessionTraceTurns(transcript).map((turn) => turn.inputText)).toEqual(["你好"]);
-    expect(readFileSync(join(dir, "persona.toml"), "utf8")).toBe('[persona]\nid="reader"\n');
-  });
-  it("searches the allowed cache without acting, filtering by taste or exposing private choices", async () => {
+  it("searches the allowed cache without acting or exposing private choices", async () => {
     const { dir, cfg } = setup();
     const guide = { world: "studio", channelId: "desk", senderId: "owner" };
     const allowed = { ...pin, placeGuides: [guide] };
@@ -121,7 +91,7 @@ describe("one subject over time", () => {
     vi.spyOn(Date, "now").mockReturnValue(later);
     const browse = vi.fn(async () => { throw Error("offline"); });
     const router = new SimpleEmaRouter();
-    const world = registerHubStickerAndSurfRoutes({ router }, { loadLatestConfig: () => cfg }, new DiscoveryShelf(browse));
+    const world = registerHubStickerAndSurfRoutes({ router }, () => cfg, new DiscoveryShelf(browse));
     const get = (suffix = "") => router.app.request("/world/personal/discoveries?persona=reader" + suffix);
     const search = async (suffix = "") => (await get(suffix)).json();
     expect((await search()).items).toEqual([]);
@@ -147,7 +117,7 @@ describe("one subject over time", () => {
     const { dir, cfg, offer } = setup();
     opened(dir);
     await stock(dir);
-    const desk = new ReadingDesk(() => cfg);
+    const desk = readingDesk(() => cfg);
     const menu = desk.request(offer, later);
     if (!menu || !("count" in menu)) throw Error("missing catalogue");
     const cards = menu.items;
@@ -158,18 +128,17 @@ describe("one subject over time", () => {
     expect(getTrajectory(dir, id, pin, 4, later + 4).weeks.at(-1)?.page).toBe(1);
     desk.dispose();
   });
-  it("rechecks the actual source and role on open, independently of changes in taste", async () => {
+  it("rechecks the actual source and role on open", async () => {
     const { dir, cfg, offer } = setup();
     opened(dir);
     await stock(dir);
     let active = cfg;
-    const desk = new ReadingDesk(() => active);
+    const desk = readingDesk(() => active);
     expect(desk.request({ ...offer, world: "other" }, later)).toBeUndefined();
     expect(desk.request({ ...offer, channel: "other" }, later)).toBeUndefined();
     cfg.activities!.personas[id] = { ...pin, publicShelf: false };
     expect(desk.request(offer, later)).toBeUndefined();
     cfg.activities!.personas[id] = pin;
-    expect(save(dir, 1, { ...reading, skip: ["音乐"] }).status).toBe(200);
     const menu = desk.request(offer, later);
     const chosen = menu && "count" in menu && menu.items.find(c => c.title === song.title);
     if (!chosen) throw Error("missing choice");
@@ -182,7 +151,6 @@ describe("one subject over time", () => {
     active = setup().cfg;
     expect(desk.request(request, later + 1)).toBeUndefined();
     active = cfg;
-    expect(save(dir, 2).status).toBe(200);
     const read = { stage: "completed", items: [{ title: song.title, excerpt: song.excerpt }] };
     expect(desk.request(request, later + 1)).toMatchObject(read);
     expect(desk.request(request, later + 2)).toMatchObject(read);
@@ -204,18 +172,15 @@ describe("one subject over time", () => {
     const state = getAgentStateDir(id, cfg);
     mkdirSync(state, { recursive: true });
     writeFileSync(join(state, "system_config.yaml"), "tools: { builtin: [] }\n");
-    const actions = new ActorActions();
-    actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
-    const actors = { actions, port: () => undefined,
-      space: () => undefined, status: () => ({ state: "unmanaged" as const }) };
     const browse = vi.fn(async () => { throw Error("offline"); });
     const menu = registerHubStickerAndSurfRoutes({ router: new SimpleEmaRouter() },
-      { loadLatestConfig: () => cfg }, new DiscoveryShelf(browse));
+      () => cfg, new DiscoveryShelf(browse));
     const request = vi.fn(async (path: string, init: RequestInit, owner?: "actor") => {
       if (owner !== "actor") throw Error("missing owner");
       return (await menu.ownerRequest(new Request("http://fixture.invalid" + path, init))).json();
     });
-    actions.requestWorld = request;
+    const actors = { mcp: new ActorMcp(), mcpUrl: () => "http://localhost:17001/api/ema/mcp", requestWorld: request,
+      port: () => undefined, managed: () => undefined, status: () => ({ state: "unmanaged" as const }) };
     const host = vi
       .spyOn(PenguinServerLLMClient.prototype, "runInPersistentSession")
       .mockImplementation(async (input, options) => {
@@ -224,15 +189,13 @@ describe("one subject over time", () => {
         options!.beforeSubmit!(sessionId);
         options!.onSubmitted?.();
         expect(prompt).not.toMatch(/^choice: |翻开书架摘录|synopsis-|www\.bilibili\.com|&page=/m);
-        // One title is also a preference in the author's standing description.
-        const task = prompt.split("</OriginTaste>").at(-1);
-        for (const card of shelf) expect(task).not.toContain(card.title);
+        for (const card of shelf) expect(prompt).not.toContain(card.title);
         if (!eligible) {
           expect(prompt).not.toMatch(/^here: .*\bshelf\b/m);
           if (guidance) expect(prompt).toContain("<PlaceReceipt>");
           return { sessionId, createdNewSession: true, text: "", thinking: "", metrics: emptyMetrics(), toolCallsCount: 0 };
         }
-        const tools = actorTools(actions, sessionId, prompt);
+        const tools = actorTools(actors.mcp, sessionId, prompt);
         expect(await tools.act()).toMatchObject({ worlds: expect.arrayContaining(["shelf"]) });
         expect(await tools.act("shelf")).toMatchObject({ actions: { list: expect.any(String), open: expect.any(String) } });
         expect(request).not.toHaveBeenCalled();
@@ -279,6 +242,5 @@ describe("one subject over time", () => {
     expect(getTrajectory(dir, id, pin, 4, later + 5).weeks.at(-1)?.page).toBe(2);
     expect(readPageReceipts(dir, readingRoute(pin), later + 5, t).map(row => row.item))
       .toEqual([pageId(past), pageId(sequel)]);
-    expect(currentOrigin(dir)?.revision).toBe(1);
   });
 });

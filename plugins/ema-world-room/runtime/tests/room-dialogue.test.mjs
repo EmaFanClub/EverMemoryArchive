@@ -66,7 +66,7 @@ test("Studio: fixed actor and route, stdin only, no projection of session or pri
   assert.equal(args.at(-2),"demo");
   assert(!args.join(" ").includes(x.words));
   assert.match(args.at(-1),/sakana-kawaii/);
-  assert.match(args.at(-1),/use-ema\/persona\/chat/);
+  assert.match(args.at(-1),/use-ema\/personas\/.*\/turns\//);
   assert.deepEqual(JSON.parse(input),{turnId:x.id,op:"send",words:x.words});
   room.close();
 });

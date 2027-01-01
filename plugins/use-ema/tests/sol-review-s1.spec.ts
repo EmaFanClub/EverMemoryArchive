@@ -72,41 +72,13 @@ describe("Sol-Review Wave S1 Security Regressions (plugins/use-ema)", () => {
     );
   });
 
-  it("P0-3: rejects non-EMA agent IDs on /persona/memory, /persona/chat, sendPersonaChatMessage, and unsafe workspace/projectId", async () => {
+  it("P0-3: rejects non-EMA agent IDs for notes and messages, and unsafe projectId", async () => {
     const runtime = { dataRoot };
-
-    const memRes = await handleWorkbenchRequest(
-      {
-        method: "POST",
-        path: "/persona/memory",
-        body: { id: "default_agent", action: "add", title: "x", content: "y" },
-      },
-      undefined,
-      runtime,
-    );
-    expect(memRes.status).toBe(404);
-
-    const chatGetRes = await handleWorkbenchRequest(
-      {
-        method: "GET",
-        path: "/persona/chat",
-        query: { id: "default_agent" },
-      },
-      undefined,
-      runtime,
-    );
-    expect(chatGetRes.status).toBe(404);
-
-    const chatPostRes = await handleWorkbenchRequest(
-      {
-        method: "POST",
-        path: "/persona/chat",
-        body: { id: "default_agent", message: "hi" },
-      },
-      undefined,
-      runtime,
-    );
-    expect(chatPostRes.status).toBe(404);
+    for (const request of [
+      { method: "POST", path: "/personas/default_agent/notes", body: { title: "x", content: "y" } },
+      { method: "GET", path: "/personas/default_agent/messages" },
+      { method: "POST", path: "/personas/default_agent/messages", body: { message: "hi" } },
+    ]) expect((await handleWorkbenchRequest(request, undefined, runtime)).status).toBe(404);
 
     await expect(
       sendPersonaChatMessage("default_agent", "hi", undefined, personasDir, { runtime }),
@@ -118,18 +90,6 @@ describe("Sol-Review Wave S1 Security Regressions (plugins/use-ema)", () => {
         projectId: "../evil",
       }),
     ).rejects.toThrow(/Invalid projectId/i);
-
-    // Unsafe workspacePath (root "/") rejected
-    const wsRes = await handleWorkbenchRequest(
-      {
-        method: "POST",
-        path: "/persona/memory",
-        body: { id: "rei-test", action: "workspace", workspacePath: "/" },
-      },
-      undefined,
-      runtime,
-    );
-    expect(wsRes.status).toBe(400);
   });
 
   it("P0-4: displayName containing bare CR or LF cannot break out of system_prompt YAML block scalar", () => {

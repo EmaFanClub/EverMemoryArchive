@@ -16,10 +16,10 @@ const usage={cache_read:4500,cache_write:2000,output:130};
 
 // Register the close before fixture registers removal of its temporary home.
 async function open(t, options={}) {
-  let actor;
-  t.after(()=>actor?.close());
-  actor=await fixture({now,...options});
-  return actor;
+  let resident;
+  t.after(()=>resident?.close());
+  resident=await fixture({now,...options});
+  return resident;
 }
 
 test("the shared monetary reservation survives restarts, competing writers and the local day boundary",()=>{
@@ -85,7 +85,7 @@ test("a crash after applying a plan preserves the longer deadline; fractional ch
   const l=await fixture({now,idleUntil:t=>t+3600,observe:async view=>{await view.room("rest",{},()=>{});return {usage};}});
   let snapshot;
   const persist=l.persist.bind(l);
-  l.persist=(...args)=>{persist(...args);if(l.pause)snapshot=l.lease.read()};
+  l.persist=(...args)=>{persist(...args);if(l.observer.timerPending)snapshot=l.lease.read()};
   try { await l.decide(now); } finally { await l.close(); }
   assert(snapshot.pending && snapshot.next===now+3600);
   const writer=acquireRuntimeLease(l.home);
@@ -274,7 +274,7 @@ test("a refused reservation is a deferral, not a successful decision or a model 
   const publicView=ordinary();
   assert(!publicView.timing && !publicView.home && !publicView.habitat && !publicView.activity);
   for(const [mode,fault] of [["deferred","auth"],["blocked","timeout"]]){
-    t.mock.method(life,"health",()=>({mode,fault}));
+    t.mock.method(life.observer,"health",()=>({mode,fault}));
     life.emit(now);
     const denied=latest();
     assert.equal(denied.status,mode);

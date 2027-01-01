@@ -32,7 +32,8 @@ export interface BilibiliMediaSource {
 }
 
 export interface BilibiliBudgetRuntimeOptions {
-  getLedger: (forActor?: string) => EmaBudgetLedger | null;
+  /** Each operation owns a new connection to its original actor's ledger. */
+  openLedger: (forActor?: string) => EmaBudgetLedger | null;
   getPolicy: () => EmaBudgetPolicyConfig;
   projectConfigPath?: string;
   senseCaller?: (input: MmspSenseCallInput) => Promise<MmspSenseCallOutput>;
@@ -156,7 +157,7 @@ export class BilibiliAuthMediaController {
 
   attachBudgetRuntime(runtime: BilibiliBudgetRuntimeOptions): void {
     this.budgetRuntime = {
-      getLedger: runtime.getLedger,
+      openLedger: runtime.openLedger,
       getPolicy: runtime.getPolicy,
       projectConfigPath: runtime.projectConfigPath,
       senseCaller: runtime.senseCaller,
@@ -167,7 +168,7 @@ export class BilibiliAuthMediaController {
   }
 
   private mediaLedger(forActor?: string) {
-    const ledger = this.budgetRuntime?.getLedger(forActor);
+    const ledger = this.budgetRuntime?.openLedger(forActor);
     if (forActor !== undefined && !ledger) throw Error("No matching Bilibili actor budget");
     return ledger;
   }
@@ -482,7 +483,7 @@ export class BilibiliAuthMediaController {
         };
       }
       // The active binding may change while the browser is running.
-      const ledger = this.budgetRuntime?.getLedger();
+      using ledger = this.budgetRuntime?.openLedger();
       const result = await this.feedBrowser({
         userDataDir: this.userDataDir,
         ...options,
@@ -580,7 +581,7 @@ export class BilibiliAuthMediaController {
 
     const trigger = options.trigger || "idle_wakeup";
     const track: EmaBudgetTrack = trigger === "user_request" ? "essential" : "leisure";
-    const ledger = this.mediaLedger(options.forActor);
+    using ledger = this.mediaLedger(options.forActor);
     const spend = {
       track, trigger, category: track === "essential" ? "user_media_inspect" : "world_inspect",
       world: "bilibili", itemId: bvid, modality: "metadata_only",
@@ -674,7 +675,7 @@ export class BilibiliAuthMediaController {
       }
       const trigger = options.trigger || "idle_wakeup";
       const track: EmaBudgetTrack = trigger === "user_request" ? "essential" : "leisure";
-      const ledger = this.mediaLedger(options.forActor);
+      using ledger = this.mediaLedger(options.forActor);
       const defaults = this.budgetRuntime?.getPolicy() || DEFAULT_BUDGET_POLICY;
       const policy = ledger?.policy(defaults) ?? defaults;
       const frameCount = Math.max(
@@ -833,7 +834,7 @@ export class BilibiliAuthMediaController {
       }
       const trigger = options.trigger || "idle_wakeup";
       const track: EmaBudgetTrack = trigger === "user_request" ? "essential" : "leisure";
-      const ledger = this.mediaLedger(options.forActor);
+      using ledger = this.mediaLedger(options.forActor);
       const defaults = this.budgetRuntime?.getPolicy() || DEFAULT_BUDGET_POLICY;
       const policy = ledger?.policy(defaults) ?? defaults;
       const modality = options.mode === "full" ? "audio_full" : "audio_clip";

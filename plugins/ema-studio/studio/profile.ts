@@ -1,5 +1,5 @@
 import { editFetch } from "./changes.js";
-import { apiUrl, state } from "./state.js";
+import { personaUrl, state } from "./state.js";
 import type { PersonaDetail } from "./types.js";
 
 export function validOwner(text: string) {
@@ -18,7 +18,7 @@ async function personaResult(id: string, response: Response): Promise<PersonaDet
 
 export async function readPersona(id: string, signal?: AbortSignal) {
   if (!id.trim()) throw Error("未指定伙伴。");
-  return personaResult(id, await fetch(apiUrl("persona?id=" + encodeURIComponent(id)), {
+  return personaResult(id, await fetch(personaUrl(id), {
     cache: "no-store", redirect: "error", signal,
   }));
 }
@@ -35,9 +35,9 @@ export async function saveProfile(id: string, before: Profile, after: Profile) {
     displayName: displayName !== undefined ? before.displayName : undefined,
   };
   const target = state.persona;
-  const saved = await personaResult(id, await editFetch(apiUrl("persona/profile"), {
-    method: "POST", redirect: "error", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id, owner, displayName, expected }),
+  const saved = await personaResult(id, await editFetch(personaUrl(id), {
+    method: "PATCH", redirect: "error", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ owner, displayName, expected }),
   }));
   if ((owner !== undefined && saved.profile?.owner !== owner) ||
       (displayName !== undefined && saved.profile?.displayName !== displayName)) {

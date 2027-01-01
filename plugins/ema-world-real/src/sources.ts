@@ -33,44 +33,31 @@ export function validCity(x: unknown): x is City {
     bounded(city.lon, -180, 180)
   );
 }
-export function settings(x: unknown): Settings {
-  const p = x as Settings;
+export function settings(input: Record<string, unknown>): Settings {
+  const { mode, temperature, humidity, condition } = input;
+  const zone = typeof input.zone === "string" ? input.zone.trim() : "";
   if (
-    !p ||
-    typeof p.zone !== "string" ||
-    !p.zone.trim() ||
-    p.zone.length > 70 ||
-    !["off", "manual", "model"].includes(p.mode) ||
-    !conditions.includes(p.condition) ||
-    !bounded(p.temperature, -90, 65) ||
-    !bounded(p.humidity, 0, 100) ||
-    (p.mode === "model" && !validCity(p.city))
-  )
-    throw Error("invalid settings");
-  const zone = new Intl.DateTimeFormat("en", { timeZone: p.zone }).resolvedOptions().timeZone;
+    zone.length > 70 ||
+    (mode !== "off" && mode !== "manual" && mode !== "model") ||
+    !conditions.includes(condition as Condition) ||
+    !bounded(temperature, -90, 65) ||
+    !bounded(humidity, 0, 100)
+  ) throw Error("invalid settings");
   const data: Settings = {
-    zone,
-    mode: p.mode,
-    condition: p.condition,
-    temperature: p.temperature,
-    humidity: p.humidity,
+    zone: new Intl.DateTimeFormat("en", { timeZone: zone || undefined }).resolvedOptions().timeZone,
+    mode, condition: condition as Condition, temperature, humidity,
   };
-  // A selected city centre, never device geolocation. Forget it on disconnect.
-  if (p.mode === "model" && p.city)
+  if (mode === "model") {
+    const city = { label: typeof input.city === "string" ? input.city.trim() : "", lat: input.lat, lon: input.lon };
+    if (!validCity(city)) throw Error("city centre required");
     data.city = {
-      label: p.city.label,
-      lat: Math.round(p.city.lat * 100) / 100,
-      lon: Math.round(p.city.lon * 100) / 100,
+      label: city.label,
+      lat: Math.round(city.lat * 100) / 100,
+      lon: Math.round(city.lon * 100) / 100,
     };
+  }
   return data;
 }
-export const defaults = (): Settings => ({
-  zone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-  mode: "off",
-  temperature: 22,
-  humidity: 55,
-  condition: "clear",
-});
 export function clock(now: number, zone: string) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: zone,

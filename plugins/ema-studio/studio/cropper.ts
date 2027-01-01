@@ -1,5 +1,5 @@
 import {
-  apiUrl,
+  personaUrl,
   canvasById,
   imgById,
   inputById,
@@ -288,10 +288,10 @@ export function initAvatarCropper() {
       if (scope?.action !== "persona" || scope.persona !== state.currentId) return;
       const targetId = scope.persona;
       try {
-        const res = await editFetch(apiUrl("persona/avatar"), {
-          method: "POST",
+        const res = await editFetch(personaUrl(targetId, "/avatar"), {
+          method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: targetId, dataUrl }),
+          body: JSON.stringify({ dataUrl }),
         }, "manual");
         const data = await res.json().catch(() => ({}));
         if (signal.aborted) return;

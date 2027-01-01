@@ -4,8 +4,8 @@ import {tmpdir} from 'node:os';
 import {basename,join} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {chatStore} from '../src/services/chat-session.js';
-import {turnKey,turnReceipt} from '../src/services/turn-receipts.js';
+import {chatStore} from '@prism-shadow/ema-actor/chat.js';
+import {turnKey,turnReceipt} from '@prism-shadow/ema-transcript/turn-receipts.js';
 const roots:string[]=[];
 function make(){
  const dir=fs.mkdtempSync(join(tmpdir(),'ema-delivery-'));roots.push(dir);
@@ -17,7 +17,7 @@ function make(){
  ];
  const read=({pair}:ReturnType<typeof store.turn>)=>pair?.[1].text;
  const save=(key:string,say:string)=>{
-   store.update(seed(),log=>{log.messages.push(...pair(key,say));return true;},key);
+   store.update(seed(),log=>{log.messages.push(...pair(key,say));return "commit";},key);
    return {say};
  };
  return {dir,store,id:randomUUID(),read,save,pair,seed};
@@ -112,7 +112,7 @@ it("keeps ten distinct claims in one file; probes, replay and conflicts never wr
 });
 it("claims in one transaction; a competing worker sees the claim and no lock spans execution",async()=>{
  const {dir,store,id,read,save,seed}=make(), peer=chatStore(dir);
- store.update(seed(),()=>true);
+ store.update(seed(),()=>"write");
  let calls=0,release!:()=>void;
  const wait=new Promise<void>(done=>{release=done;});
  const run=async(key:string)=>{calls++;await wait;return save(key,"ok");};

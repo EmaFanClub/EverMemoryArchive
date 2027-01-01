@@ -1,4 +1,4 @@
-import { connect } from "../../../use-ema/src/fork-ipc.ts";
+import { connect } from "@prism-shadow/ema-world/fork-ipc.js";
 import { isHD0Sky } from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 import { randomUUID } from "node:crypto";
 

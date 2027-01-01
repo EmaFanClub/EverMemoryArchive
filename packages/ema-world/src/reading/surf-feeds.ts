@@ -176,7 +176,8 @@ async function fetchPublicHttpsBytes(
   });
 }
 
-export type SurfFeedSource = "bilibili_popular" | "v2ex" | "hn" | "reddit" | "rss";
+export const surfFeedSources = Object.freeze(["bilibili_popular", "v2ex", "hn", "reddit", "rss"] as const);
+export type SurfFeedSource = typeof surfFeedSources[number];
 
 export interface SurfFeedItem {
   id: string;
@@ -296,7 +297,7 @@ function detectImageFormat(buf: Buffer): { mimeType: string; ext: string } | nul
 export async function browseSurfFeed(
   options: BrowseSurfFeedOptions = {},
 ): Promise<BrowseSurfFeedResult> {
-  const source: SurfFeedSource = options.source || "bilibili_popular";
+  const source: SurfFeedSource = options.source || surfFeedSources[0];
   const limit = Math.max(1, Math.min(20, Math.round(options.limit ?? 8)));
   const timeoutMs = options.timeoutMs ?? 10_000;
 

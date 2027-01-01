@@ -11,10 +11,11 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import { ActorStore, ACTOR_STORE_FILE } from "@prism-shadow/ema-actor/store.js";
+import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
+import { ACTOR_STORE_FILE } from "@prism-shadow/ema-transcript/reader.js";
 import { readingRoute, recordPageReceipt } from "@prism-shadow/ema-world/reading/index.js";
-import { getTrajectory } from "../src/services/trajectory.js";
-import { decodeAttempts, noteTurn, type TurnMeta } from "../src/services/trajectory-store.js";
+import { decodeAttempts, getTrajectory } from "@prism-shadow/ema-cognition/weekly-trail.js";
+import { noteTurn, type TurnMeta } from "@prism-shadow/ema-transcript/trajectory.js";
 import { handleWorkbenchRequest } from "../src/module.js";
 const id = "sample",
   pin = { world: "qqbot", channelId: "room-X", scope: "bound" };
@@ -383,16 +384,12 @@ describe("ordinary-user trajectory", () => {
     const d = join((h.body as any).personasDir, id);
     mkdirSync(d, { recursive: true });
     writeFileSync(join(d, "package.json"), JSON.stringify({ name: id, fullName: "demo" }));
-    const get = (query: Record<string, string>) =>
-      handleWorkbenchRequest(
-        { method: "GET", path: "/api/persona/trajectory", query },
-        undefined,
-        runtime,
-      );
-    expect((await get({})).status).toBe(400);
-    expect((await get({ id: "other" })).status).toBe(404);
-    expect((await get({ id, weeks: "25" })).status).toBe(400);
-    const res = await get({ id, weeks: "8" });
+    const get = (target: string, query?: Record<string, string>) =>
+      handleWorkbenchRequest({ method: "GET", path: `/personas/${target}/trajectory`, query }, undefined, runtime);
+    expect((await get("other")).status).toBe(404);
+    expect((await get(id, { id: "other" })).status).toBe(400);
+    expect((await get(id, { weeks: "25" })).status).toBe(400);
+    const res = await get(id, { weeks: "8" });
     expect(res.status).toBe(200);
     expect(res.headers?.["cache-control"]).toBe("no-store");
     expect((res.body as any).weeks).toHaveLength(8);

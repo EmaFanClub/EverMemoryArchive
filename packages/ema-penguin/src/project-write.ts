@@ -2,11 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import {
-  validateBudgetPolicyConfig,
-  type EmaBudgetPolicyConfig,
-} from "@prism-shadow/ema-budget/pricing-policy.js";
-import { encodeBudgetConfig, parseBudgetConfig } from "@prism-shadow/ema-budget/config.js";
+import type { WorldClient } from "@prism-shadow/ema-world/world-client.js";
+import { worldBindingCandidates } from "@prism-shadow/ema-world/settings.js";
+import { loadEmaGlobalConfig, type EmaGlobalConfig } from "./project.js";
 
 type Table = Record<string, unknown>;
 type UpdateSection = (prev: Table) => Table;
@@ -71,7 +69,6 @@ function writeTomlDocumentAtomic(resolvedPath: string, rawToml: Table): void {
     dir,
     `.config.toml.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`,
   );
-  // Opaque World tables may contain credentials unknown to the host.
   // Every replacement is private, even if a different section was edited.
   const targetMode = 0o600;
   try {
@@ -132,35 +129,37 @@ function replaceSection(parent: Table, key: string, update: UpdateSection): Tabl
   return result;
 }
 
-// Keep the historical chmod option for callers. It may never relax private mode.
-export function updateEmaWorldConfig(
-  configPath: string,
-  updater: (world: Table) => void,
-  _options: { chmod0600?: boolean } = {},
-): Table {
-  return updateProject(configPath, doc => {
-    const world = table(doc, "world");
-    updater(world);
-    return world;
+type BindingClient = Pick<WorldClient, "mounted" | "inspect" | "bind">;
+
+// Inventory can share a snapshot. After a write, reread the file after IPC.
+export async function inspectWorld(config: EmaGlobalConfig | string, client: BindingClient | undefined, id: string) {
+  const mount = client?.mounted.get(id);
+  let facts;
+  if (client && mount) {
+    try { facts = await client.inspect(id); }
+    catch { facts = null; }
+  }
+  const cfg = typeof config === "string" ? loadEmaGlobalConfig(config) : config;
+  const saved = worldBindingCandidates(cfg, id)[0] ?? null;
+  const world = client?.mounted.get(id) === mount ? mount : undefined;
+  return { id, world, facts, saved };
+}
+
+export async function bindWorld(configPath: string, client: BindingClient | undefined, id: string, target: string | null) {
+  updateProject(configPath, doc => {
+    const bindings = table(table(doc, "world"), "bindings");
+    if (target) bindings[id] = target;
+    else delete bindings[id];
   });
-}
-
-export function updateEmaWorldSection(
-  configPath: string,
-  worldKey: string,
-  updater: UpdateSection,
-  _options: { chmod0600?: boolean } = {},
-): Table {
-  return updateProject(configPath, doc => replaceSection(table(doc, "world"), worldKey, updater));
-}
-
-export function updateEmaSensesSection(
-  configPath: string,
-  senseKey: string,
-  updater: UpdateSection,
-  _options: { chmod0600?: boolean } = {},
-): Table {
-  return updateProject(configPath, doc => replaceSection(table(doc, "senses"), senseKey, updater));
+  if (client?.mounted.get(id)?.binding) {
+    try { await client.bind(id, target); }
+    catch { /* The write committed. Inspect the World rather than retrying the setter. */ }
+  }
+  const after = await inspectWorld(configPath, client, id);
+  const saved = after.saved === target;
+  const applied = saved && !!after.world && after.facts?.configured === true &&
+    after.facts.connection === "ready" && after.facts.defaultBinding?.personaId === target;
+  return { after, saved, applied };
 }
 
 export function updateEmaActivitiesPersonaSection(
@@ -171,17 +170,5 @@ export function updateEmaActivitiesPersonaSection(
   return updateProject(configPath, doc => {
     const personas = table(table(doc, "activities"), "personas");
     return replaceSection(personas, personaId, updater);
-  });
-}
-
-export function updateEmaBudgetConfig(
-  configPath: string,
-  patch: Partial<EmaBudgetPolicyConfig>,
-): EmaBudgetPolicyConfig {
-  return updateProject(configPath, doc => {
-    const existing = parseBudgetConfig(doc.budget);
-    const next = validateBudgetPolicyConfig({ ...existing, ...patch });
-    doc.budget = encodeBudgetConfig(next);
-    return next;
   });
 }

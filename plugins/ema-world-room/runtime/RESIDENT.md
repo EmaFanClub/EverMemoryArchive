@@ -1,8 +1,8 @@
 # Resident room · visiting a running Actor
 
-[UseEma](../../use-ema/src/services/actor-host.ts) manages the Actor Session.
+[UseEma](../../use-ema/src/services/actor-host.ts) hosts the companion. [Actor](../../../packages/ema-actor/src/session.ts) owns the session.
 In [`@penguinharness/ema-world-room-hd0`](../../ema-world-room-hd0/README.md), the
-[resident](../../ema-world-room-hd0/resident/service.mjs) commits the archive.
+[resident](../../ema-world-room-hd0/resident/service.mjs) saves the scene with the observation clock.
 [HD0World](../../ema-world-room-hd0/runtime/world.mjs) advances the
 [home](../../ema-world-room-hd0/runtime/scene.mjs) and returns action results.
 Room shows the home and carries the choices of the visiting page. Opening a
@@ -171,11 +171,10 @@ Private chat is recorded separately from the visit and its display
 receipts. Check a submitted turn under its original ID instead of
 resending it. Recovering text does not authorize an action.
 
-On a remote pairing with voice enabled, the browser may remember the
-voice choice for this resident. Synthesis uses an eligible new reply or
-in-room line, not a draft or a gesture. It can incur a separate provider
-charge. Stopping playback may not stop billing. A hidden tab cancels
-pending audio and does not replay it on return.
+For paired playback, Room sends the ID of a saved companion reply.
+An unsaved remark has no such ID and remains text only.
+Synthesis can incur a provider charge. Stopping playback may not stop billing.
+A hidden tab cancels pending audio and does not replay it on return.
 
 ## Point at a target, then confirm an action
 

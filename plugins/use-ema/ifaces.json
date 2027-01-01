@@ -1,5 +1,5 @@
 {
- "hash": "6fcd4ad925e0ec30c45a83ad12d81318ba0c039c252f7ded4b2d7fb7b09ebff4",
+ "hash": "7eb1ff8b097f337e74fa24db1400a7faa2611d19d73e708ddf31c51b136a7a6f",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -113,14 +113,19 @@
           "moduleUrl": {
            "data": "string"
           },
-          "settings": {
-           "opaque": "@penguinharness/use-ema#WorldSettings"
+          "options": {
+           "data": {
+            "$ref": "typescript#Record<string,unknown>"
+           }
           },
           "contact": {
            "opaque": "@penguinharness/use-ema#WorldContact"
           },
+          "media": {
+           "opaque": "@penguinharness/use-ema#WorldMedia"
+          },
           "residence": {
-           "opaque": "@prism-shadow/ema-penguin#EmaResidence"
+           "opaque": "@prism-shadow/ema-actor#EmaResidence"
           },
           "dispose": {
            "fn": {
@@ -132,8 +137,9 @@
           }
          },
          "optional": [
-          "settings",
+          "options",
           "contact",
+          "media",
           "residence",
           "dispose"
          ]
@@ -179,6 +185,24 @@
     },
     "port": {
      "data": "number"
+    }
+   },
+   "slots": {}
+  },
+  "@penguinharness/use-ema#PenguinPluginConfig": {
+   "name": "PenguinPluginConfig",
+   "methods": {
+    "get": {
+     "params": [
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "data": {
+       "$ref": "typescript#Record<string,unknown>"
+      }
+     }
     }
    },
    "slots": {}
@@ -273,16 +297,6 @@
    "description?": "string",
    "packageName?": "string"
   },
-  "@penguinharness/use-ema#EmaWorldConfigField": {
-   "key": "string",
-   "label": "string",
-   "type": "'boolean'|'text'|'secret'|'select'",
-   "placeholder?": "string",
-   "required?": "boolean",
-   "options?": {
-    "$ref": "typescript#Array<string>"
-   }
-  },
   "@penguinharness/use-ema#EmaWorldContribution": {
    "worldId": "string",
    "displayName": "string",
@@ -299,9 +313,6 @@
     "recall?": "boolean",
     "webhook?": "boolean",
     "websocket?": "boolean"
-   },
-   "configFields?": {
-    "$ref": "typescript#Array<EmaWorldConfigField>"
    }
   },
   "@penguinharness/use-ema#PenguinAppDataPaths": {
@@ -321,13 +332,6 @@
    },
    "[]"
   ],
-  "typescript#Array<EmaWorldConfigField>": [
-   {
-    "$ref": "@penguinharness/use-ema#EmaWorldConfigField"
-   },
-   "[]"
-  ],
-  "typescript#Array<string>": "string[]",
   "typescript#Array<unknown>": "unknown[]",
   "typescript#Array<{ date: string; cost: number; }>": [
    {
@@ -355,7 +359,10 @@
    },
    "[]"
   ],
-  "typescript#ReadonlyArray<string>": "string[]"
+  "typescript#ReadonlyArray<string>": "string[]",
+  "typescript#Record<string,unknown>": {
+   "[string]": "unknown"
+  }
  },
  "modules": {
   "UseEmaPlugin": {
@@ -364,6 +371,9 @@
    "requires": {
     "paths": {
      "iface": "@penguinharness/use-ema#PenguinConfig"
+    },
+    "pluginConfig": {
+     "iface": "@penguinharness/use-ema#PenguinPluginConfig"
     },
     "runningTools": {
      "iface": "@penguinharness/use-ema#PenguinRunningTools"
@@ -391,6 +401,131 @@
       "category": "learning-life",
       "icon": "icon.png",
       "preinstall": false
+     }
+    ],
+    "PluginConfigProvider.groups": [
+     {
+      "id": "use-ema",
+      "title": "EMA",
+      "properties": {
+       "channels": {
+        "type": "list",
+        "title": "Penguin channels",
+        "titleZh": "Penguin 频道",
+        "description": "One channel ID per line. Reload EMA to apply.",
+        "descriptionZh": "每行一个频道 ID，重载 EMA 后生效。"
+       },
+       "minimaxApiKey": {
+        "type": "secret",
+        "title": "MiniMax API key",
+        "titleZh": "MiniMax 语音密钥",
+        "description": "For on-demand playback. Choose each companion’s voice in Studio.",
+        "descriptionZh": "用于点播。可在工坊为每位伙伴选择音色。"
+       },
+       "ttsModel": {
+        "type": "string",
+        "title": "Speech model",
+        "titleZh": "合成模型",
+        "default": "speech-2.8-hd"
+       },
+       "ttsVoiceId": {
+        "type": "string",
+        "title": "Default voice ID",
+        "titleZh": "默认音色 ID"
+       },
+       "ttsTimberWeights": {
+        "type": "list",
+        "title": "Mix voices (ID:weight, 1–100)",
+        "titleZh": "混音（每行 音色ID:权重，1–100）",
+        "maxItems": 4,
+        "default": []
+       },
+       "ttsSpeed": {
+        "type": "number",
+        "title": "Speed",
+        "titleZh": "语速",
+        "minimum": 0.5,
+        "maximum": 2,
+        "default": 1.02
+       },
+       "ttsPitch": {
+        "type": "number",
+        "title": "Pitch (−12 to 12)",
+        "titleZh": "音调（−12 至 12）",
+        "maximum": 12,
+        "default": 0
+       },
+       "ttsVolume": {
+        "type": "number",
+        "title": "Volume",
+        "titleZh": "音量（大于零）",
+        "maximum": 10,
+        "default": 1
+       },
+       "ttsMaxChars": {
+        "type": "number",
+        "title": "Character limit",
+        "titleZh": "合成字数上限",
+        "minimum": 1,
+        "maximum": 2000,
+        "default": 500
+       },
+       "ttsAllowOfficialTags": {
+        "type": "boolean",
+        "title": "Allow MiniMax speech tags",
+        "titleZh": "允许 MiniMax 语音标签",
+        "default": true
+       },
+       "qqVoiceEnabled": {
+        "type": "boolean",
+        "title": "Allow QQ to synthesize speech via MiniMax",
+        "titleZh": "允许 QQ 使用 MiniMax 合成语音（可能产生费用）",
+        "default": false
+       },
+       "sttEnabled": {
+        "type": "boolean",
+        "title": "Send incoming audio for transcription",
+        "titleZh": "自动上传收到的音频进行转写（可能产生费用）",
+        "default": false
+       },
+       "sttBaseUrl": {
+        "type": "string",
+        "title": "Transcription URL (OpenAI-compatible HTTPS)",
+        "titleZh": "转写地址（兼容 OpenAI 的 HTTPS 服务）"
+       },
+       "sttApiKey": {
+        "type": "secret",
+        "title": "Transcription API key",
+        "titleZh": "转写密钥"
+       },
+       "sttModel": {
+        "type": "string",
+        "title": "Transcription model",
+        "titleZh": "转写模型",
+        "default": "whisper-1"
+       },
+       "sttLanguage": {
+        "type": "string",
+        "title": "Audio language",
+        "titleZh": "音频语言"
+       },
+       "sttTimeoutMs": {
+        "type": "number",
+        "title": "Transcription timeout (ms)",
+        "titleZh": "转写超时（毫秒）",
+        "minimum": 2000,
+        "maximum": 60000,
+        "default": 15000
+       },
+       "sttMaxDurationSec": {
+        "type": "number",
+        "title": "Maximum duration (s)",
+        "titleZh": "转写时长上限（秒）",
+        "minimum": 5,
+        "maximum": 120,
+        "default": 60
+       }
+      }
      }
     ],
     "PluginCliCommandsProvider.commands": [

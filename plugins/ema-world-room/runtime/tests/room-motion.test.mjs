@@ -24,18 +24,18 @@ function track() {
   const { moveFeet } = createWalking({ deckFoot() {} });
   return (view, slot = 0, deck = -1) => {
     const sample = motionSample(view, slot);
-    const { x, z } = sample.actor;
+    const { x, z } = sample.body;
     return moveFeet(sample, V(x, 0, -z), cfg.beat, () => 0, deck);
   };
 }
 
-test("presentation layers can replace a visual transform but not the lifetime of either actor", () => {
+test("presentation layers can replace a visual transform but not the lifetime of either body", () => {
   const s = live(), v = ai.homePose(s);
   assert.notEqual(s, v);
   const nested = poseView(v);
   nested.a = { ...nested.a, yaw: 1.6 };
   assert.notEqual(nested.a, s.a);
-  assert.equal(motionSample(nested, 1).actor, nested.a);
+  assert.equal(motionSample(nested, 1).body, nested.a);
   assert.equal(motionSample({ ...nested }, 1).owner, s.a);
   assert.equal(motionSample(nested, 0).owner, s.p);
   assert.notEqual(motionSample(structuredClone(nested), 1).owner, s.a);
@@ -52,7 +52,7 @@ for (const fps of [15, 30, 60]) test("live gait matches unprojected gait across 
   let side = 0, swaps = 0, planted = 0, previous;
   for (let i = 0; i < 3 * fps; i++) {
     for (let n = 0; n < 60 / fps; n++) ai.step(s, { x: -1, z: 0 }, cfg, 1 / 60);
-    // Simulate a stale then fresh projection without resetting either actor.
+    // Simulate a stale then fresh projection without resetting either body.
     if (i === fps) s.house.receivedAt = s.now - 33;
     if (i === fps + 4) s.house.receivedAt = s.now;
     const view = ai.homePose(s);
@@ -73,7 +73,7 @@ for (const fps of [15, 30, 60]) test("live gait matches unprojected gait across 
 });
 
 test("each solver resets only on its own discontinuities and releases a stopped step", () => {
-  for (const reset of ["actor", "clock", "pause", "warp", "seat", "lift", "deck", "stop"]) {
+  for (const reset of ["body", "clock", "pause", "warp", "seat", "lift", "deck", "stop"]) {
     const s = live(), walk = track();
     let previous;
     for (let i = 0; i < 15; i++) {
@@ -83,7 +83,7 @@ test("each solver resets only on its own discontinuities and releases a stopped 
     }
     assert(previous.run > .6);
     s.now += 1 / 30;
-    if (reset === "actor") s.p = { ...s.p };
+    if (reset === "body") s.p = { ...s.p };
     if (reset === "clock") s.now = 0;
     if (reset === "pause") s.now += .5;
     if (reset === "warp") s.p.z += 1;

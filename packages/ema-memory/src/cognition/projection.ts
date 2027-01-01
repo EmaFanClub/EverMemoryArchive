@@ -1,8 +1,8 @@
 import { hash } from "node:crypto";
 import { basename } from "node:path";
-import type { ActorAudience, ActorBinding, ActorSession } from "@prism-shadow/ema-actor";
-import { actorEvidence, type ActorEvidence, type DialogueItem } from "@prism-shadow/ema-actor/evidence.js";
-import { ACTOR_EVENTS, clip, row, type ActorEvent, type CurrentActivity, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
+import type { ActorSession } from "@prism-shadow/ema-transcript/reader.js";
+import { actorEvidence, type ActorAudience, type ActorEvidence, type DialogueItem } from "@prism-shadow/ema-cognition/evidence.js";
+import { ACTOR_EVENTS, clip, row, type ActorEvent, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
 import type { SharedRecall } from "@prism-shadow/ema-world/contact.js";
 import { actorHistory, dialogueRow, evidence, sizeOf, DEFAULT_ACTOR_CONTEXT_BYTES } from "./dialogue.js";
 import { sceneWindow, type ActorScene } from "./recall.js";
@@ -17,13 +17,12 @@ export interface ActorFrame {
   shared?: SharedRecall[];
   /** Never serialize this carrier: actor/source and evidence IDs stay local. */
   recorded?: ReturnType<typeof prepareEpisodes>;
-  current?: CurrentActivity;
 }
 
-export function actorFrame(binding:Pick<ActorBinding,"persona"|"space"|"source"|"directory">,now=Date.now(),
+export function actorFrame(binding:{persona:string;space:string;source:string;directory:string},now=Date.now(),
   log?: {personaId:string; messages:readonly unknown[]}|ActorEvidence,
   audience?:ActorAudience, limit=DEFAULT_ACTOR_CONTEXT_BYTES,
-  {recorded,current,experience=[],shared}:Partial<Pick<ActorFrame,"recorded"|"current"|"experience"|"shared">>={}):ActorFrame {
+  {recorded,experience=[],shared}:Partial<Pick<ActorFrame,"recorded"|"experience"|"shared">>={}):ActorFrame {
   const {persona:actor,space,source,directory}=binding;
   const dialogue=log && space==="studio:chat" && basename(directory)===actor
     ? actorHistory(log,actor,now,audience,undefined,limit) : [];
@@ -31,7 +30,6 @@ export function actorFrame(binding:Pick<ActorBinding,"persona"|"space"|"source"|
   if (recorded?.now===now && recorded.scope.actor===actor && recorded.scope.space===space &&
       recorded.scope.source===source && recorded.events.length) frame.recorded=recorded;
   if (shared?.length) frame.shared=shared;
-  if (current) frame.current=current;
   return frame;
 }
 
@@ -73,7 +71,7 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
     used-=cost(d);
     if (!n) speech.pop();
     else {
-      speech[0]={...d,visitor:clip(d.visitor,n),self:clip(d.self,n)};
+      speech[0]={...d,position:d.position,visitor:clip(d.visitor,n),self:clip(d.self,n)};
       used+=cost(speech[0]);
     }
   }
@@ -83,12 +81,21 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
   if (view?.events.length) used+=view.bytes+1;
   // Different tickets can render the same minute and action. Only the fitted slice was seen.
   const episodeKey=view?.events.length ? hash("sha256",JSON.stringify([view.events,view.text])) : undefined;
+  const known=active && active.episodes===episodeKey;
 
   function project({dialogue:items,recalled,added}:ReturnType<typeof fitRecollection>) {
     // The selector needs the boundary, not a rendered copy of every candidate.
     let base:string;
     const render=()=>base??=header()+evidence({...data,dialogue:items.map((d,i)=>dialogueRow(d,items[i-1]))})+"</ActorContext>";
-    const privateWords=items.flatMap(d=>d.world?[]:[d.visitor,d.self]);
+    // Only the final, fitted rows count. A private exchange is one row for
+    // both messages; a World row is one bubble, even in a larger batch.
+    const presented:number[]=[], privateWords:string[]=[];
+    for (const d of items) {
+      if (!d.world) privateWords.push(d.visitor,d.self);
+      if (d.position===undefined) continue;
+      if (!d.world) presented.push(d.position-1);
+      presented.push(d.position);
+    }
     const included:string[]=[];
     if (items.length) included.push("dialogue");
     if (added) included.push("recalled");
@@ -100,20 +107,21 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
     }
     if (data.shared?.length) included.push("shared");
     const prompt=view?.events.length ? {
-      included:[...included,"continuous"], episodeKey, recentIncluded:included,
+      included:known ? included : [...included,"continuous"], episodeKey, recentIncluded:included,
       get recentContext(){ return render(); },
-      get context(){ return view.text+"\n"+render(); },
+      get context(){ return known ? render() : view.text+"\n"+render(); },
       memoryStats:{count:view.events.length,bytes:view.bytes,truncated:recorded!.truncated,
         omitted:recorded!.truncated ? undefined : view.omitted},
     } : {included,get context(){ return render(); }};
-    return Object.assign(prompt,{event,privateWords,visible:items.length,recalled,
+    return Object.assign(prompt,{event,privateWords,visible:items.length,recalled,presented,
       ...(data.shared?.length?{shared:data.shared}:{})});
   }
 
   // Try only the missing prefix. The ordinary scenes and activity slice are
   // already fixed. A clipped last exchange is not a complete suffix.
-  function complete(log:unknown,now:number,audience:ActorAudience|undefined,ceiling:number) {
+  function complete(log:unknown,now:number,audience:ActorAudience|undefined,ceiling:number,handle?:ActorSession) {
     if (active || dream || !Number.isSafeInteger(ceiling) || ceiling<=used || ceiling>40*1024) return;
+    if (handle && !handle.recalled?.length) return;
     const original=actorEvidence(log,data.actor,now,audience);
     const {messages}=original;
     // Even the shortest row covers at most two messages. Decline a long or
@@ -129,9 +137,11 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
     for (const {item,i} of original.lines()) {
       if (skip) {
         const saved=speech[--skip];
-        if (item!==saved && evidence(item)!==evidence(saved)) return;
+        if (i!==saved.position || item!==saved && evidence(item)!==evidence(saved)) return;
         continue;
       }
+      // A cursor is not a receipt for any extra lines on a reused handle.
+      if (handle && !handle.recalled?.includes(i)) return;
       // Count the same run headers as actorHistory, from newest to oldest.
       room-=cost(item,prefix.at(-1)??speech[0])+1;
       if (room<0 || recalled.length>=MAX_RECALLED) return;

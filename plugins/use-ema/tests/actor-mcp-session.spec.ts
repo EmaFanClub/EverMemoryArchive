@@ -7,19 +7,16 @@ import {
 } from "@prismshadow/penguin-core";
 import { afterEach, expect, it, vi } from "vitest";
 import { TurnActions, type PostInput, type Speak } from "@prism-shadow/ema-action";
-import { ActorActions, type ActorTool } from "../src/services/actor-actions.js";
-import { createActorMcp } from "../src/services/actor-mcp.js";
+import { ActorMcp, type ActorTool } from "@prism-shadow/ema-actor/mcp.js";
+import { readCalls } from "../src/services/penguin-tools.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
 const isCall = ({ payload }: AmspRecord) => "type" in payload && payload.type === "tool_call";
 
-type Task = Parameters<ActorActions["open"]>[1];
+type Task = Parameters<ActorMcp["open"]>[1];
 type Call = { tool: ActorTool; input: object; rejected?: boolean };
-const task = {
-  validate() {},
-  memory: { from: "memory-ref", recall() { throw Error("Unexpected recall"); } },
-} satisfies Task;
+const task = { validate() {} };
 
 // Real Penguin Session, Environment and MCP client. Only the model and recipient
 // are synthetic; fetch goes directly to Hono without a socket or a running host.
@@ -48,18 +45,18 @@ async function run(grant: Task, calls: Call[], approve = true, lag = 0) {
     },
     bootstrap: async () => ({ llm }), environment, imagesDir: workspace, modelHasVision: true,
   });
-  const actions = new ActorActions();
-  const close = actions.open(session.sessionId, grant);
+  const mcp = new ActorMcp();
+  const close = mcp.open(session.sessionId, grant);
   const records: AmspRecord[] = [];
   let arrivedBeforeRecord = false;
-  const app = new Hono().route("/api/ema/mcp", createActorMcp(actions, {
+  const app = new Hono().route("/api/ema/mcp", mcp.routes(readCalls({
     listToolCalls: id => id === session.sessionId ? session.listToolCalls() : [],
     liveRun(id) {
       if (id !== session.sessionId) return null;
       if (!records.some(isCall)) arrivedBeforeRecord = true;
       return { records, omitted: 0 };
     },
-  }));
+  })));
   vi.stubGlobal("fetch", (url: URL, init: RequestInit) => app.fetch(new Request(url, init)));
   try {
     expect((await environment.listTools()).map(t => t.name).sort()).toEqual([
@@ -87,7 +84,7 @@ async function run(grant: Task, calls: Call[], approve = true, lag = 0) {
     });
   } finally {
     await close();
-    actions.dispose();
+    mcp.dispose();
     await session.dispose();
   }
 }
@@ -126,10 +123,10 @@ it("inspects the current world, acts and recalls in one turn with no speech dest
     check();
     return action ? moved : { actions: ["move"] };
   });
+  const refs = ["memory-ref", here];
   const outputs = await run({
     ...task,
-    turn: new TurnActions({ worlds: { room } }, () => here),
-    memory: { from: "memory-ref", recall },
+    turn: new TurnActions({ worlds: { room }, recall }, () => refs.shift()!),
   }, [
     { tool: "act", input: { here } },
     { tool: "act", input: { here, world } },
@@ -186,17 +183,17 @@ it("checks revocation again at the point of action", async () => {
 // Exercise the actual transport with a live-call snapshot so a duplicate or
 // mismatched request can race the original without inventing a second tool call.
 it("binds a post to one running root call, not a matching id on another session", async () => {
-  const actions = new ActorActions();
+  const mcp = new ActorMcp();
   const name = "mcp__ema__post";
   const alice = { to: "alice-ref", messages: ["original"] }, bob = { ...alice, to: "bob-ref" };
   const sent: string[] = [];
-  const open = (id: string, to: string) => actions.open(id, {
-    ...task, memory: { ...task.memory, from: id },
+  const open = (id: string, to: string) => mcp.open(id, {
+    ...task,
     turn: new TurnActions({ targets: [{ label: id, post(_, check) { check(); sent.push(id); return { ok: true }; } }] }, () => to),
   });
   const closeA = open("A", alice.to), closeB = open("B", bob.to);
   let source = "child", both = false, runningName = name, recordedName = name, toolCallId = "same-id";
-  const api = createActorMcp(actions, {
+  const api = mcp.routes(readCalls({
     listToolCalls: id => id === "A" || both ? [{ name: runningName, toolCallId }] : [],
     liveRun(id) {
       const root = toolCall({ name: recordedName, toolCallId, arguments: JSON.stringify(id === "A" ? alice : bob) });
@@ -204,7 +201,7 @@ it("binds a post to one running root call, not a matching id on another session"
       if (source === "compact") records.unshift({ type: "event_msg", payload: { type: "compaction_begin" } });
       return { omitted: 0, records };
     },
-  });
+  }));
   let request = 0;
   const post = async (input: object) => {
     const response = await api.request("http://localhost/", {
@@ -240,6 +237,6 @@ it("binds a post to one running root call, not a matching id on another session"
   } finally {
     await closeA();
     await closeB();
-    actions.dispose();
+    mcp.dispose();
   }
 });

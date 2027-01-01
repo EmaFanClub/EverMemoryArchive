@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { ActionStage, WorldObjectRef } from "./world-actions.js";
+import type { World } from "@prism-shadow/ema-action";
+import type { ActionReceipt, ActionStage, WorldObjectRef } from "./world-actions.js";
 
 /** An observation from the actor's own World, not a grant or a visitor message. */
 export type WorldState = {
@@ -91,6 +92,62 @@ export function textWorldHint(frame: WorldState): string {
     "可以只说话。不代对方发信或操作对方设备。",
     "台词不会执行动作。启动不代表完成；只依据回执说结果。",
   ].filter(Boolean).join("\n");
+}
+
+export type WorldRequest = (request: object) => Promise<{ok?:unknown;reason?:unknown;device?:unknown;delay?:unknown;frame?:unknown;stage?:unknown;id?:unknown;label?:unknown}>;
+
+interface TextTurn {
+  frame: WorldState;
+  receipt?: ActionReceipt & { label?: string };
+  room: World;
+}
+
+/** Only the owner of this live view may attempt one change. A lost receipt is not a refusal. */
+export async function openWorldTurn(turn: string, request: WorldRequest, isOwner: () => boolean): Promise<TextTurn | undefined> {
+  const packet = await request({ op: "world.view" });
+  if (packet?.ok !== true || !isOwner()) return;
+  const frame = readWorldState(packet.frame, Date.now());
+  if (!frame) return;
+  const { world, revision, at } = frame;
+  let sent = false;
+  const text: TextTurn = { frame, async room(action, args, check) {
+    check();
+    if (!isOwner()) return { world, stage:"rejected", reason:"permission" };
+    const { object } = args;
+    if (Object.keys(args).some(key => key !== "object") ||
+        object !== undefined && (action === undefined || typeof object !== "string" || !object)) return;
+    if (action === undefined || action === "inspect") {
+      const view = await request({ op: "world.view", action: action ?? "describe", ...args });
+      check();
+      if (!isOwner() || view?.ok !== true || !view.frame || typeof view.frame !== "object") return;
+      // The room is still observable after this turn's single write, not writable again.
+      const progress = sent && { verbs: [], receipt: text.receipt };
+      if (action === undefined || object) {
+        if (!progress) return view.frame;
+        return { ...(object ? view.frame : { description: "inspect 查看房间或指定物件的当前状态。" }), ...progress };
+      }
+      const current = readWorldState(view.frame, Date.now());
+      if (current) return { self: current.self, objects: current.objects, last: current.last, ...progress };
+      return;
+    }
+    if (sent) return { world, stage:"rejected", reason:"expired" };
+    sent = true;
+    const id = object ? action + "." + object : action;
+    const selection = { action, ...args, world, revision, at, turn };
+    try {
+      const ack = await request({ op:"world.act", selection });
+      if (ack?.ok === true && ack.id === id &&
+          (ack.stage === "completed" || ack.stage === "cancelled" || ack.stage === "started"))
+        return text.receipt = { world, id, stage:ack.stage, label:typeof ack.label === "string" ? ack.label : undefined };
+      if (ack?.ok === false) {
+        const reason = ack.reason === "expired" ? "expired" : ack.reason === "unbound" ? "permission"
+          : ack.reason === "failed" ? "failed" : ack.reason === "unavailable" ? "unknown" : "changed";
+        return text.receipt = { world, stage:"rejected", reason };
+      }
+    } catch { /* a missing ACK is not a negative receipt */ }
+    return text.receipt = { world, id, stage:"failed", reason:"unconfirmed" };
+  }};
+  return text;
 }
 
 type Receipt = { turn: string; id: string; stage: "started" | "completed" | "cancelled" };

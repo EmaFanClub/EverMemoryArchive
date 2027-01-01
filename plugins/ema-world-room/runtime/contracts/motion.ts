@@ -1,6 +1,6 @@
 import type { Quaternion, Vector3 } from "three";
-import type { MotionOwner, Pair, Slot } from "./actor.ts";
-import type { ActorPose, FootTarget } from "./pose.ts";
+import type { MotionOwner, Pair, Slot } from "./body.ts";
+import type { BodyPose, FootTarget } from "./pose.ts";
 
 export type MotionChannel =
   | "root"
@@ -16,7 +16,7 @@ export type MotionChannel =
   | "secondary";
 export type ChannelRule = Readonly<Partial<Record<MotionChannel, number>>>;
 export interface MotionHandlers {
-  redraw?: (slot: Slot, pose: ActorPose) => void;
+  redraw?: (slot: Slot, pose: BodyPose) => void;
   onFault?: (stage: string) => void;
 }
 

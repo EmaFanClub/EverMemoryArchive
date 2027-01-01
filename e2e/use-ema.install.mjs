@@ -97,9 +97,9 @@ for (const pass of [1, 2]) {
   assert.deepEqual(ema.default.modules, [ema.UseEmaPlugin]);
   const plugin = new ema.UseEmaPlugin();
   plugin.paths = { root };
-  const starts = [];
+  plugin.pluginConfig = { get(name) { assert.equal(name, "use-ema"); return {}; } };
+  const starts = [], effects = [];
   plugin.memory = id => { starts.push(id); return ema.defaultMemory(id); };
-  const effects = [];
   try {
     await plugin.setup({ contributions: {}, effect: (fn) => effects.push(fn) });
     assert.deepEqual(plugin.worldPluginRegistry.list(), []);
@@ -132,8 +132,8 @@ for (const pass of [1, 2]) {
     assert.equal((await manage(plugin, "actor", draft.id)).actor.state, "paused");
     const activity = await request("/world/activity/status?persona=" + draft.id);
     assert.equal(activity.status.state, "paused");
-    const budget = await request("/budget?personaId=" + draft.id);
-    assert.equal(budget.summary.policy.leisureDailyCapUsd, 0.0344);
+    const persona = "/personas/" + draft.id;
+    assert.equal((await request(persona + "/budget")).summary.policy.leisureDailyCapUsd, 0.0344);
     if (pass === 1) {
       const host = {
         createSession: async ({ agentId }) => ({ sessionId: agentId }),
@@ -155,7 +155,7 @@ for (const pass of [1, 2]) {
           c.set("sessionVia", "desktop");
           await next();
         });
-        return app.route(prefix, plugin.routes).request(prefix + "/persona/create", {
+        return app.route(prefix, plugin.routes).request(prefix + "/personas", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(draft),
@@ -168,11 +168,8 @@ for (const pass of [1, 2]) {
       assert.equal(replay.replayed, true);
       assert.equal(replay.persona.agentId, "first_demo");
     }
-    assert.deepEqual(
-      (await request("/personas")).personas.map((p) => p.id),
-      [draft.id],
-    );
-    const { chat } = await request("/persona/chat?id=" + draft.id);
+    assert.deepEqual((await request("/personas")).personas.map((p) => p.id), [draft.id]);
+    const { chat } = await request(persona + "/messages");
     assert.deepEqual(
       chat.messages.slice(-2).map((m) => m.text),
       ["hello", ""],
@@ -184,8 +181,7 @@ for (const pass of [1, 2]) {
   } finally {
     for (const dispose of effects.reverse()) await dispose();
   }
+  const { baseUrl } = ema.resolvePenguinServerConnection(root);
+  assert.deepEqual(calls, [["POST", baseUrl + "/api/projects/default_project/agents", "first_demo"]]);
 }
-assert.deepEqual(calls, [
-  ["POST", "https://penguin.invalid/api/projects/default_project/agents", "first_demo"],
-]);
 console.log("[install] offline: 2 loads, 1 mock registration, paused actor, voice, personal caps, three tools and a silent turn");

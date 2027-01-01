@@ -3,12 +3,13 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, wr
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { hash } from "node:crypto";
-import type { ActorBinding } from "@prism-shadow/ema-actor";
-import { ActorStore } from "@prism-shadow/ema-actor/store.js";
-import { actorBinding } from "../src/services/actor-binding.js";
+import type { ActorBinding } from "@prism-shadow/ema-actor/clock.js";
+import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
+import { actorBinding } from "@prism-shadow/ema-actor/binding.js";
 import { readEpisodes } from "../../ema-world-room-hd0/resident/continuity.mjs";
 import { Journal } from "../../ema-world-room-hd0/resident/journal.mjs";
-import { assembleActorTurn, buildCompanionChatPrompt } from "../src/studio-chat.js";
+import { assembleActorTurn } from "@prism-shadow/ema-actor/connection.js";
+import { buildCompanionChatPrompt } from "@prism-shadow/ema-actor/context.js";
 
 const now = Date.UTC(2026, 10, 21, 12), actor = "fixture", project = "demo", space = "studio:chat";
 let root: string;
@@ -34,7 +35,7 @@ function setup() {
       {...origin, id:"user", role:"user", speaker:"player", senderId:"player", text:"上一轮问题"},
       {...origin, id:"reply", role:"companion", speaker:actor, text:"上一轮回答", os:"private-sentinel"},
     );
-    return true;
+    return "write";
   });
   const binding = actorBinding(dir, project, space, root)!;
   const history = new Journal(state, now/1000);

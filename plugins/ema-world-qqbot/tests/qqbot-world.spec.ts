@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { qqBotConfig, resolveQQBotAppSecret } from "../src/config.js";
+import { qqBotConfig } from "../src/config.js";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -407,7 +407,7 @@ describe("@penguinharness/ema-world-qqbot", () => {
     ).toThrow(/Multiple personas exist/);
   });
 
-  it("supports live probeConnection (including friendly IP whitelist diagnostics) and hot reconfigure", async () => {
+  it("probes the running connection and returns friendly diagnostics", async () => {
     const store = openMemoryStore();
     const failFetch: typeof fetch = async () =>
       new Response(JSON.stringify({ code: 11298, message: "ip 203.0.113.42 not in whitelist" }), {
@@ -457,13 +457,6 @@ describe("@penguinharness/ema-world-qqbot", () => {
     });
     const passed = await worldOk.probeConnection();
     expect(passed).toEqual({ ok: true, gatewayUrl: "wss://api.sgroup.qq.com/websocket" });
-
-    worldOk.reconfigure({ appId: "1020002", defaultPersona: "aoi_rei", transport: "passive" });
-    expect(worldOk.getStatus()).toMatchObject({
-      appId: "1020002",
-      defaultPersona: "aoi_rei",
-      transport: "passive",
-    });
   });
 
   it("drives WebSocket Gateway op:10 Hello -> op:2 Identify (1<<25) -> op:0 Dispatch", async () => {
@@ -793,8 +786,12 @@ describe("@penguinharness/ema-world-qqbot", () => {
         },
         store,
         onObserverFaceLateMatch: (m) => {
+          expect(Object.keys(m).sort()).toEqual(["attachment", "channelId", "messageId"]);
           lateMatches.push({ messageId: m.messageId, url: m.attachment.url });
-          lateBatcher.attachToPending(m.messageId, [m.attachment]);
+          lateBatcher.attachToPending(
+            { world: "qqbot", partId: m.channelId, id: m.messageId },
+            [m.attachment],
+          );
         },
       });
       const lateRouter = new SimpleEmaRouter();
@@ -986,7 +983,7 @@ describe("@penguinharness/ema-world-qqbot", () => {
     });
     try {
       const args = ["--config", cfg.configPath];
-      await expect(runQQBotCli("run", args)).rejects.toThrow("UseEma starts");
+      await expect(runQQBotCli("run", args)).rejects.toThrow("status|send");
       await expect(runQQBotCli("send", [...args, "--group", "fixture", "-m", "test"])).rejects.toThrow("World offline");
       expect(requests).toEqual([]);
       fs.writeFileSync(path.join(root.path, "server.lock"), JSON.stringify({port:12345}));
@@ -1000,74 +997,22 @@ describe("@penguinharness/ema-world-qqbot", () => {
     }
   });
 
-  it("supports headless SSH setup and status --no-probe without ever printing appSecret", async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-qqbot-cli-"));
-    const { configPath } = ensureEmaGlobalConfig({ dataRoot: tmpDir });
-    const secretFile = path.join(tmpDir, "qqbot.secret");
-    const secretValue = "ultra-secret-token-never-print-999";
-    fs.writeFileSync(secretFile, `${secretValue}\n`, { mode: 0o600 });
-
-    const logs: string[] = [];
-    const spy = vi.spyOn(console, "log").mockImplementation((...a) => {
-      logs.push(a.map(String).join(" "));
-    });
-
+  it("never sets credentials or claims a connection from an offline project", async () => {
+    using tmp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "ema-qqbot-cli-"));
+    const { configPath } = ensureEmaGlobalConfig({ dataRoot: tmp.path });
+    fs.appendFileSync(configPath, '\n[world.qqbot]\napp_id = "legacy"\napp_secret = "fixture-secret"\n');
+    const before = fs.readFileSync(configPath, "utf8");
+    const output = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
-      await runQQBotCli("setup", [
-        "--config",
-        configPath,
-        "--app-id",
-        "102999999",
-        "--app-secret-file",
-        secretFile,
-        "--transport",
-        "websocket",
-        "--persona",
-        "aoi_rei",
-      ]);
-
-      const setupOut = JSON.parse(logs.pop()!);
-      expect(setupOut).toMatchObject({
-        ok: true,
-        appId: "102999999",
-        secretMode: "file",
-        transport: "websocket",
-        defaultPersona: "aoi_rei",
-      });
-      expect(JSON.stringify(setupOut)).not.toContain(secretValue);
-
-      await runQQBotCli("status", ["--config", configPath, "--no-probe"]);
-      const statusOut = JSON.parse(logs.pop()!);
-      expect(statusOut).toMatchObject({
-        configured: true,
-        appId: "102999999",
-        hasSecret: true,
-        secretSource: "file",
-        transport: "websocket",
-        defaultPersona: "aoi_rei",
-        probed: false,
-      });
-      expect(JSON.stringify(statusOut)).not.toContain(secretValue);
-
-      // Inline secret mode sets 0600 permissions on POSIX
-      const inlineConfigPath = path.join(tmpDir, "inline-config.toml");
-      await runQQBotCli("setup", [
-        "--config",
-        inlineConfigPath,
-        "--app-id",
-        "102888888",
-        "--app-secret",
-        secretValue,
-      ]);
-      const inlineOut = logs.pop()!;
-      expect(inlineOut).not.toContain(secretValue);
-      if (process.platform !== "win32") {
-        const mode = fs.statSync(inlineConfigPath).mode & 0o777;
-        expect(mode).toBe(0o600);
-      }
+      const args = ["--config", configPath];
+      await expect(runQQBotCli("setup", args)).rejects.toThrow("Penguin");
+      await runQQBotCli("status", [...args, "--no-probe"]);
+      const report = output.mock.calls[0][0];
+      expect(JSON.parse(report)).toMatchObject({ configured: null, appId: null, probed: false });
+      expect(report).not.toContain("fixture-secret");
+      expect(fs.readFileSync(configPath, "utf8")).toBe(before);
     } finally {
-      spy.mockRestore();
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      output.mockRestore();
     }
   });
 });
@@ -1103,20 +1048,22 @@ describe("QQ settings", () => {
     }
   });
 
-  it("resolveQQBotAppSecret blocks symlinks and oversized secret files", () => {
-    using temp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "ema-qq-secret-"));
-    const tmpDir = temp.path;
-    const secretFile = path.join(tmpDir, "qq.secret");
-    fs.writeFileSync(secretFile, "valid-secret-value\n", "utf8");
-    expect(resolveQQBotAppSecret({ appSecretFile: secretFile })).toBe("valid-secret-value");
-
-    const symSecret = path.join(tmpDir, "qq-link.secret");
-    fs.symlinkSync(secretFile, symSecret);
-    expect(() => resolveQQBotAppSecret({ appSecretFile: symSecret })).toThrow(/symlink/i);
-
-    const bigSecret = path.join(tmpDir, "qq-big.secret");
-    fs.writeFileSync(bigSecret, "x".repeat(5000), "utf8");
-    expect(() => resolveQQBotAppSecret({ appSecretFile: bigSecret })).toThrow(/exceeds maximum/i);
+  it("takes connection fields only from Penguin while respecting project-scoped routes", () => {
+    const qqbot = {
+      app_id: "legacy", app_secret: "old", app_secret_file: "stale", transport: "passive",
+      sandbox: true, observer_token: "old", observer_ws_url: "ws://unused", default_persona: "old",
+      persona_by_openid: { peer: "bound" },
+    };
+    expect(settings(qqbot)).toMatchObject({
+      appId: "", appSecret: undefined, transport: "websocket", sandbox: false,
+      observerToken: undefined, observerWsUrl: undefined, defaultPersona: undefined,
+      personaByOpenId: { peer: "bound" },
+    });
+    const options = { appId: "current", appSecret: "fixture", transport: "webhook",
+      sandbox: false, observerToken: "fixture-observer", observerWsUrl: "ws://fixture" };
+    const config = { configPath: "fixture", world: { dataDir: ".", sections: { qqbot } } };
+    expect(qqBotConfig(config, ":memory:", options)).toMatchObject(options);
+    expect(qqBotConfig(config, ":memory:", { appId: "only" }).appSecret).toBeUndefined();
   });
 
   it("rejects malformed qqbot channel_id prefixes when this World reads its settings", () => {

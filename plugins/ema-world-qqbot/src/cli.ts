@@ -1,41 +1,23 @@
-/** Setup edits the local TOML. Live probes and sends always use the running adapter. */
-import fs from "node:fs";
-import path from "node:path";
-import { ensureEmaGlobalConfig, loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+/** Connections are configured on the server. Offline mode reads project facts only. */
+import { loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import {
   resolveEffectiveWorldConfigPath, resolveWorldHubConnection, requestWorldHubEndpoint,
 } from "@prism-shadow/ema-penguin/world-connection.js";
-import { updateEmaWorldSection } from "@prism-shadow/ema-penguin/project-write.js";
-
-import { qqBotConfig, resolveQQBotAppSecret } from "./config.js";
+import { qqBotConfig } from "./config.js";
 
 export function printQQBotCliUsage(): void {
   console.log(`EMA Official QQ Bot CLI (Headless / Remote-Server Friendly)
 
-Commands:
-  ema qqbot setup --app-id <id> (--app-secret <secret> | --app-secret-file <path>)
-                  [--transport websocket|webhook|passive] [--sandbox] [--persona <id>] [--config <path>]
-    Configure [world.qqbot] in EMA config.toml (bootstraps config.toml if absent).
+Configure the QQ Bot in Penguin Settings > Plugins, then reload the plugin.
 
+Commands:
   ema qqbot status [--config <path>] [--no-probe]
-    Check the running World adapter and its gateway. --no-probe only inspects local configuration.
+    Check the running QQ Bot. --no-probe shows the local project binding without contacting Penguin or QQ.
 
   ema qqbot send (--user <openid> | --group <group_openid>) --message <text>
                  [--proactive] [--config <path>]
     Send a message reusing the active 60-minute passive reply window (pass --proactive outside window).
 `);
-}
-
-function loadConfigForQQBot(configPath?: string, bootstrap = false) {
-  const effectivePath = resolveEffectiveWorldConfigPath({ configPath });
-  return bootstrap
-    ? ensureEmaGlobalConfig({ configPath: effectivePath })
-    : loadEmaGlobalConfig(effectivePath);
-}
-
-function getQQBotConfigOrThrow(configPath?: string) {
-  const cfg = loadConfigForQQBot(configPath);
-  return { configPath: cfg.configPath, qqbot: qqBotConfig(cfg) };
 }
 
 export async function runQQBotCli(
@@ -46,41 +28,20 @@ export async function runQQBotCli(
     printQQBotCliUsage();
     return;
   }
-  if (!["setup", "status", "send"].includes(subcommand)) {
-    throw Error("Expected 'ema qqbot setup|status|send'. UseEma starts the QQ adapter.");
+  if (subcommand !== "status" && subcommand !== "send") {
+    throw Error("Expected 'ema qqbot status|send'. Configure QQ Bot in Penguin Settings > Plugins.");
   }
 
   let configPath: string | undefined;
-  let appId = "";
-  let appSecret = "";
-  let appSecretFile = "";
-  let transport: "websocket" | "webhook" | "passive" | undefined;
-  let sandbox: boolean | undefined;
-  let defaultPersona = "";
   let noProbe = false;
   let userOpenId = "";
   let groupOpenId = "";
   let message = "";
   let proactive = false;
-  let observerToken = "";
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if ((a === "--config" || a === "-c") && i + 1 < args.length) configPath = args[++i];
-    else if (a === "--app-id" && i + 1 < args.length) appId = args[++i].trim();
-    else if (a === "--app-secret" && i + 1 < args.length) appSecret = args[++i].trim();
-    else if (a === "--app-secret-file" && i + 1 < args.length) appSecretFile = path.resolve(args[++i]);
-    else if (a === "--observer-token" && i + 1 < args.length) observerToken = args[++i].trim();
-    else if (a === "--transport" && i + 1 < args.length) {
-      const v = args[++i].trim();
-      if (v !== "websocket" && v !== "webhook" && v !== "passive") {
-        throw new Error(`Invalid --transport '${v}'. Expected websocket, webhook, or passive.`);
-      }
-      transport = v;
-    } else if (a === "--sandbox") sandbox = true;
-    else if (a === "--prod") sandbox = false;
-    else if ((a === "--persona" || a === "--default-persona") && i + 1 < args.length)
-      defaultPersona = args[++i].trim();
     else if (a === "--no-probe") noProbe = true;
     else if (a === "--user" && i + 1 < args.length) userOpenId = args[++i].trim();
     else if (a === "--group" && i + 1 < args.length) groupOpenId = args[++i].trim();
@@ -89,81 +50,14 @@ export async function runQQBotCli(
     else throw Error("Unknown QQ Bot option.");
   }
 
-  if (subcommand === "setup") {
-    if (!appId) {
-      throw new Error("Missing --app-id <id>. Example: ema qqbot setup --app-id 102000000 --app-secret-file ~/.config/qqbot.secret");
-    }
-    if (!appSecret && !appSecretFile) {
-      throw new Error("Missing --app-secret <secret> or --app-secret-file <path>.");
-    }
-    if (appSecretFile && !fs.existsSync(appSecretFile)) {
-      throw new Error(`Secret file not found: ${appSecretFile}`);
-    }
-
-    const cfg = loadConfigForQQBot(configPath, true);
-    const next = updateEmaWorldSection(
-      cfg.configPath,
-      "qqbot",
-      (prev) => {
-        const updated: Record<string, unknown> = {
-          ...prev,
-          db_path: prev.db_path || path.join(cfg.world.dataDir, "qqbot-world.sqlite"),
-          app_id: appId,
-          transport: transport ?? prev.transport ?? "websocket",
-          sandbox: sandbox ?? Boolean(prev.sandbox),
-        };
-        if (appSecretFile) {
-          updated.app_secret_file = appSecretFile;
-          delete updated.app_secret;
-        } else if (appSecret) {
-          updated.app_secret = appSecret;
-          delete updated.app_secret_file;
-        }
-        if (defaultPersona) {
-          updated.default_persona = defaultPersona;
-        }
-        if (observerToken) {
-          updated.observer_token = observerToken;
-        }
-        return updated;
-      },
-      { chmod0600: Boolean(appSecret || observerToken) },
-    );
-
-    console.log(
-      JSON.stringify(
-        {
-          ok: true,
-          configPath: cfg.configPath,
-          appId,
-          secretMode: appSecretFile ? "file" : "inline",
-          transport: next.transport,
-          sandbox: next.sandbox,
-          defaultPersona: next.default_persona || null,
-        },
-        null,
-        2,
-      ),
-    );
-    return;
-  }
-
   if (subcommand === "status") {
-    const { configPath: resolvedCfg, qqbot } = getQQBotConfigOrThrow(configPath);
-    let secret = "";
-    let secretError: string | undefined;
-    try {
-      secret = resolveQQBotAppSecret(qqbot);
-    } catch (err) {
-      secretError = err instanceof Error ? err.message : String(err);
-    }
-
+    const cfg = loadEmaGlobalConfig(resolveEffectiveWorldConfigPath({ configPath }));
+    const qqbot = qqBotConfig(cfg);
     let live, probe, probeError;
-    if (!noProbe && !secretError) {
+    if (!noProbe) {
       try {
         const conn = await resolveWorldHubConnection({ configPath });
         live = await requestWorldHubEndpoint(conn, "/world/qqbot/status");
-        if (live.appId !== qqbot.appId) throw Error("Reload UseEma to apply the saved QQ Bot configuration.");
         probe = await requestWorldHubEndpoint(conn, "/world/qqbot/actions/probe", { method: "POST" });
         if (!probe.ok) probeError = probe.error || "QQ gateway probe failed";
       } catch (err) {
@@ -174,14 +68,12 @@ export async function runQQBotCli(
     console.log(
       JSON.stringify(
         {
-          configPath: resolvedCfg,
-          configured: Boolean(qqbot.appId && secret),
-          appId: qqbot.appId || null,
-          hasSecret: Boolean(secret),
-          secretSource: qqbot.appSecretFile ? "file" : qqbot.appSecret ? "inline" : "none",
-          transport: qqbot.transport,
-          sandbox: qqbot.sandbox,
-          defaultPersona: qqbot.defaultPersona || null,
+          configPath: cfg.configPath,
+          configured: live?.configured ?? null,
+          appId: live?.appId || null,
+          transport: live?.transport,
+          sandbox: live?.sandbox,
+          defaultPersona: (live ? live.defaultPersona : qqbot.defaultPersona) ?? null,
           dbPath: qqbot.dbPath,
           channelsCount: live?.channelsCount,
           gatewayState: live?.gatewayState,
@@ -197,13 +89,13 @@ export async function runQQBotCli(
             lastPushAt: live.observer.lastPushAt,
             warning: live.observer.warning,
           },
-          error: secretError || probeError || null,
+          error: probeError || null,
         },
         null,
         2,
       ),
     );
-    if (secretError || probeError) {
+    if (probeError) {
       process.exitCode = 1;
     }
     return;

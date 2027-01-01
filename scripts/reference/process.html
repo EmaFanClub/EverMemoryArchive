@@ -1,37 +1,39 @@
-<figure class="map processes" aria-label="Penguin 宿主持有 World 和 Room 两个同级子进程">
+<figure class="map processes" aria-label="EMA 在 Penguin 父进程内运行；World 和按需打开的 Room 是同级子进程">
   <figcaption>
-    <strong>一个宿主，两个同级子进程</strong>
-    <span>随插件启动</span>
-    <span class="launch">按需启动</span>
+    <strong>EMA 应用与子进程</strong>
+    <span>随应用启动</span>
+    <span class="launch">配对后按需启动</span>
   </figcaption>
   <div class="lanes">
     <div class="proc parent">
-      <strong><svg aria-hidden="true"><use href="#i-layers" /></svg>Penguin 宿主 · 父进程</strong>
-      <div>接入包 <a href="#packages/use-ema">use-ema</a> 的插件入口</div>
+      <strong><svg aria-hidden="true"><use href="#i-layers" /></svg>Penguin · 父进程</strong>
       <div>{{UseEmaPlugin.setup}}</div>
-      <div class="room-route"><a href="#perception">感知</a> → <a href="#attention">注意力</a></div>
-      <div><a href="#actor">Actor Session</a> · <a href="#memory">记忆</a></div>
-      <div>{{ObservationClock}} · 观察与存档</div>
-      <div>管理命令与技能 · <a href="#packages/ema-studio">工坊另装</a></div>
-      <div class="room-route">{{ownChild}} · 持有两个子进程</div>
-    </div>
-    <div class="lane">
-      <div class="edges"><span>操作请求</span><span class="reverse">来信 · 变化 · 回执</span></div>
-      <div class="proc">
-        <strong><svg aria-hidden="true"><use href="#i-world" /></svg>World · 子进程</strong>
-        <div>{{boot}} · WorldHub 装配适配器</div>
-        <div><a href="#world:hd0-与-room">可选住处</a> · 如 {{HD0World}}</div>
-        <div><a href="#world:公共书架">公共书架</a> · QQ、Web、Bilibili 等</div>
+      <div>项目与插件 · HTTP · MCP · 命令</div>
+      <div class="application">
+        <strong>EMA 应用 · 同一进程</strong>
+        <div>{{startEma}} · <a href="#boot:penguin-装配顺序">启动与退出</a></div>
+        <div>{{ActorHost}} · <a href="#actor">角色</a>与<a href="#memory">记忆</a></div>
+        <div>{{openInbox}} · 来信和提醒</div>
+        <div>{{ownChild}} · 启动子进程</div>
       </div>
     </div>
     <div class="lane">
-      <div class="edges"><span class="launch">实况 · 定向回应</span><span class="reverse launch">来访 · 操作 · 回执</span></div>
+      <div class="edges"><span>操作请求</span><span class="reverse">来信 · 回执</span></div>
+      <div class="proc">
+        <strong><svg aria-hidden="true"><use href="#i-world" /></svg>World · 子进程</strong>
+        <div>{{boot}} · WorldHub 与适配器</div>
+        <div><a href="#world:公共书架">公共书架</a> · 已挂载的频道</div>
+        <div><a href="#world:hd0-与-room">可选住处</a> · 如 {{HD0World}}</div>
+      </div>
+    </div>
+    <div class="lane">
+      <div class="edges"><span class="launch">实况 · 回应</span><span class="reverse launch">来访 · 操作</span></div>
       <div class="proc">
         <strong><svg aria-hidden="true"><use href="#i-chat" /></svg>Room · 子进程</strong>
-        <div><code>start.mjs</code> · 本机 HTTP</div>
-        <div><a href="#boot:打开与关闭房间">只读画面与原页互动</a></div>
+        <div>{{start.mjs}} · 来访端</div>
+        <div>本机 HTTP · <a href="#boot:打开与关闭房间">实况与互动</a></div>
       </div>
     </div>
   </div>
-  <p class="hint">本机配对时，Room 经宿主联系角色，不直接操作 World。关掉 Room 会断开这页的互动，World 仍可推进动作。<a href="#boot:打开与关闭房间">远端配对</a>的角色和住处留在原主机。</p>
+  <p class="hint">两条线分别是应用与子进程的通信通道。关闭房间不停止角色或住处。<a href="#resources:运行中断与恢复">连接断开时</a>，未确认的操作不会自动重发。</p>
 </figure>

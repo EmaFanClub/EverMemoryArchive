@@ -2,7 +2,7 @@
  * @penguinharness/ema-world-qqbot - Bidirectional OneBot 11 Universal WebSocket Observer Bridge
  *
  * Zero-dependency WebSocket bridge supporting BOTH:
- *  1. Forward WS client (`observer_ws_url`, e.g. `ws://127.0.0.1:13001/`): EMA connects out
+ *  1. Forward WS client (`observerWsUrl`, e.g. `ws://127.0.0.1:13001/`): EMA connects out
  *     to SnowLuma / NapCat's `wsServers` (`role: "Universal"`) using Node 24 native `WebSocket`.
  *  2. Reverse WS server (`handleHttpUpgrade` on `/world/qqbot/observer/ws`): SnowLuma `wsClients`
  *     connects IN to EMA over an existing HTTP tunnel (e.g. `ws://127.0.0.1:7812/world/qqbot/observer/ws`)
@@ -30,8 +30,6 @@ export interface OneBotWsObserverOptions {
   wsUrl?: string;
   /** Shared access token for Forward WS (`?access_token=...`) and Reverse WS auth verification. */
   accessToken?: string;
-  /** Optional dynamic getter for hot-reconfigured access tokens (takes precedence over static `accessToken`). */
-  getAccessToken?: () => string | undefined;
   /** Initial known QQ group IDs (additional groups are learned automatically from incoming events). */
   knownGroups?: readonly string[];
   /** Callback invoked for every inbound OneBot 11 event frame (without `echo`). */
@@ -267,7 +265,6 @@ class Rfc6455ServerSocket implements OneBotWsSocketLike {
 export class OneBotWsObserver {
   private readonly wsUrl?: string;
   private readonly accessToken?: string;
-  private readonly getAccessToken?: () => string | undefined;
   private readonly onEvent: (event: Record<string, unknown>) => void;
   private readonly onError?: (err: Error) => void;
   private readonly webSocketFactory?: (url: string) => WebSocket;
@@ -295,7 +292,6 @@ export class OneBotWsObserver {
   constructor(options: OneBotWsObserverOptions) {
     this.wsUrl = options.wsUrl?.trim() || undefined;
     this.accessToken = options.accessToken?.trim() || undefined;
-    this.getAccessToken = options.getAccessToken;
     this.onEvent = options.onEvent;
     this.onError = options.onError;
     this.webSocketFactory = options.webSocketFactory;
@@ -312,7 +308,6 @@ export class OneBotWsObserver {
   getStatus(nowMs: number = Date.now()): {
     connected: boolean;
     mode: "forward-ws" | "reverse-ws" | "disconnected";
-    wsUrl: string | null;
     observedGroups: string[];
     eventsReceived: number;
     rpcCalls: number;
@@ -341,7 +336,6 @@ export class OneBotWsObserver {
     return {
       connected,
       mode: this.mode,
-      wsUrl: this.wsUrl ? this.wsUrl.replace(/access_token=[^&]+/gi, "access_token=***") : null,
       observedGroups: [...this.observedGroups],
       eventsReceived: this.eventsReceived,
       rpcCalls: this.rpcCalls,
@@ -362,13 +356,8 @@ export class OneBotWsObserver {
     }
   }
 
-  private resolveAccessToken(): string | undefined {
-    const raw = this.getAccessToken ? this.getAccessToken() : this.accessToken;
-    return raw?.trim() || undefined;
-  }
-
   private verifyUpgradeToken(req: IncomingMessage): boolean {
-    const expected = this.resolveAccessToken();
+    const expected = this.accessToken;
     // Fail closed: Reverse WS observer requires an explicit non-empty access token.
     if (!expected) return false;
     const authHeader = String(req.headers.authorization || "");
@@ -480,7 +469,7 @@ export class OneBotWsObserver {
     }
 
     let targetUrl = this.wsUrl;
-    const token = this.resolveAccessToken();
+    const token = this.accessToken;
     if (token && !targetUrl.includes("access_token=")) {
       const sep = targetUrl.includes("?") ? "&" : "?";
       targetUrl = `${targetUrl}${sep}access_token=${encodeURIComponent(token)}`;
@@ -490,8 +479,8 @@ export class OneBotWsObserver {
     let ws: WebSocket;
     try {
       ws = this.webSocketFactory ? this.webSocketFactory(targetUrl) : new WebSocket(targetUrl);
-    } catch (err) {
-      this.lastError = err instanceof Error ? err.message : String(err);
+    } catch {
+      this.lastError = "Forward WebSocket connection failed";
       this.scheduleForwardReconnect();
       return;
     }

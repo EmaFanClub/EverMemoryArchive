@@ -13,14 +13,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { aborted } from "node:util";
-import { readSse } from "@prismshadow/amsp";
+import { parseArguments, readSse } from "@prismshadow/amsp";
+import { asRecord } from "@prism-shadow/ema-core/config.js";
 import { loadEmaGlobalConfig } from "./project.js";
-import type { LiveConversationTurn } from "@prism-shadow/ema-actor/evidence.js";
+import type { LiveConversationTurn } from "@prism-shadow/ema-cognition/evidence.js";
 import { estimateCostUsd } from "./pricing.js";
 import {
   collectReply,
   watchTurn,
-  parseToolArgs,
   type ForkSessionOptions,
   type ForkSessionResult,
   type ForkTracePosition,
@@ -35,14 +35,18 @@ import { parseSessionTraceTurns, scanTraceShardForForkPosition } from "./trace-p
 
 type SessionPrompt = string | ((sessionId: string) => Promise<string>);
 
-interface StreamTurnOptions extends PersistentSessionOptions {
-  patchBeforeStream?: Record<string, unknown>;
-  swallowPatchError?: boolean;
-  startedAt?: number;
-  deleteAfter?: boolean;
-  createdNewSession?: boolean;
-  requireRunningOrOutputBeforeIdle?: boolean;
-  defaultApprovalDecision?: "allow" | "deny";
+// The approval event and the subsequent record describe the same tool call.
+// Penguin sends either an AMSP JSON string or an already-decoded object.
+function toolCall(payload: Record<string, unknown>): ObservedToolCall {
+  const raw = payload.arguments;
+  const args = asRecord(typeof raw === "string" ? parseArguments({ arguments: raw }) : raw);
+  const command = typeof args.command === "string" ? args.command : args.cmd;
+  return {
+    ...(typeof payload.tool_call_id === "string" && { toolCallId: payload.tool_call_id }),
+    toolName: String(payload.name || payload.tool_name || ""),
+    arguments: args,
+    ...(typeof command === "string" && { command }),
+  };
 }
 
 export class PenguinServerLLMClient {
@@ -58,7 +62,8 @@ export class PenguinServerLLMClient {
     workspace?: string;
   }) {
     const baseUrl = options?.baseUrl || process.env.PENGUIN_API_URL || "http://127.0.0.1:25750";
-    const token = options?.token || process.env.PENGUIN_API_TOKEN || "";
+    // A caller-selected endpoint must never inherit credentials for another server.
+    const token = options?.token ?? (options?.baseUrl ? "" : process.env.PENGUIN_API_TOKEN ?? "");
     this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.token = token.trim();
     this.defaultProjectId =
@@ -398,61 +403,17 @@ export class PenguinServerLLMClient {
    * and guaranteed `DELETE /api/sessions/:id` cleanup.
    */
   async complete(prompt: string, options: LlmCallOptions = {}): Promise<LlmCallResponse> {
-    const maxAttempts = 3;
-    let lastError: unknown;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    for (let attempt = 1; ; attempt++) {
       try {
-        return await this.completeOnce(prompt, options);
-      } catch (err: any) {
-        lastError = err;
-        if (attempt < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 2000 * attempt));
-        }
+        const { text, thinking, sessionId, metrics } = await this.streamSessionTurn(
+          "", prompt, { ...options, approvalMode: "deny-all" }, Date.now(), true,
+        );
+        return { text, thinking, sessionId, metrics };
+      } catch (error) {
+        if (attempt >= 3) throw error;
+        await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
       }
     }
-    throw lastError;
-  }
-
-  private async completeOnce(
-    prompt: string,
-    options: LlmCallOptions = {},
-  ): Promise<LlmCallResponse> {
-    const startedAt = Date.now();
-    const projectId = options.projectId || this.defaultProjectId;
-    const agentId = options.agentId || "ema_minimal";
-    const workspace = options.workspace || this.defaultWorkspace;
-
-    const createBody: Record<string, unknown> = {
-      workspace,
-      approvalMode: "deny-all",
-      source: "cli",
-      client: "cli",
-    };
-    if (options.provider && options.modelId) {
-      createBody.provider = options.provider;
-      createBody.modelId = options.modelId;
-    }
-
-    const created = await this.requestJson<{ session: { sessionId: string } }>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(agentId)}/sessions`,
-      createBody,
-    );
-    const res = await this.streamSessionTurn(created.session.sessionId, prompt, {
-      ...options,
-      patchBeforeStream: options.thinkingLevel
-        ? { thinkingLevel: options.thinkingLevel }
-        : undefined,
-      startedAt,
-      deleteAfter: true,
-      defaultApprovalDecision: "deny",
-    });
-    return {
-      text: res.text,
-      thinking: res.thinking,
-      sessionId: res.sessionId,
-      metrics: res.metrics,
-    };
   }
 
   /**
@@ -462,16 +423,13 @@ export class PenguinServerLLMClient {
    */
   async runInPersistentSession(
     prompt: SessionPrompt,
-    options: PersistentSessionOptions & { resumedPrompt?: string } = {},
+    options: PersistentSessionOptions = {},
   ): Promise<PersistentSessionResponse> {
     const startedAt = Date.now();
     const projectId = options.projectId || this.defaultProjectId;
     const agentId = options.agentId || "ema_minimal";
-    const workspace = options.workspace || this.defaultWorkspace;
     const approvalMode = options.onApprovalRequest ? "always-ask" : options.approvalMode;
-
     let sessionId = options.sessionId?.trim() || "";
-    let createdNewSession = false;
 
     if (sessionId) {
       try {
@@ -489,65 +447,39 @@ export class PenguinServerLLMClient {
       }
     }
 
-    if (!sessionId) {
-      const createBody: Record<string, unknown> = {
-        workspace,
-        ...(approvalMode && { approvalMode }),
-        source: "cli",
-        client: "cli",
-      };
-      if (options.title) createBody.title = options.title;
-      if (options.provider && options.modelId) {
-        createBody.provider = options.provider;
-        createBody.modelId = options.modelId;
-      }
-      const created = await this.requestJson<{ session: { sessionId: string } }>(
-        "POST",
-        `/api/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(agentId)}/sessions`,
-        createBody,
-        options.signal,
-      );
-      sessionId = created.session.sessionId;
-      createdNewSession = true;
-    }
-
-    const patchBody: Record<string, unknown> = {};
-    if (createdNewSession && options.thinkingLevel) {
-      patchBody.thinkingLevel = options.thinkingLevel;
-    }
-    if (approvalMode && !createdNewSession) patchBody.approvalMode = approvalMode;
-
-    const body = typeof prompt === "string" && !createdNewSession && options.resumedPrompt ? options.resumedPrompt : prompt;
-    const res = await this.streamSessionTurn(sessionId, body, {
-      ...options,
-      createdNewSession,
-      patchBeforeStream: patchBody,
-      swallowPatchError: !("approvalMode" in patchBody),
-      startedAt,
-      deleteAfter: false,
-      requireRunningOrOutputBeforeIdle: true,
-      // An ordinary task is an observer of approvals, not their approver.
-      defaultApprovalDecision: approvalMode && (approvalMode === "allow-all" ? "allow" : "deny"),
-    });
-    return { ...res, createdNewSession };
+    return this.streamSessionTurn(sessionId, prompt, { ...options, approvalMode }, startedAt, false);
   }
 
-  /**
-   * Unified SSE turn runner shared by ephemeral (`complete`) and
-   * persistent (`runInPersistentSession`) Penguin sessions.
-   */
+  // Ephemeral workers and actors use the same Penguin session endpoint. Only
+  // the former own their entire lifetime; a resumed actor keeps its settings.
   private async streamSessionTurn(
-    sessionId: string,
-    prompt: SessionPrompt,
-    options: StreamTurnOptions,
-  ): Promise<Omit<PersistentSessionResponse, "createdNewSession">> {
-    const startedAt = options.startedAt ?? Date.now();
+    sessionId: string, prompt: SessionPrompt, options: PersistentSessionOptions,
+    startedAt: number, ephemeral: boolean,
+  ): Promise<PersistentSessionResponse> {
+    const { approvalMode, thinkingLevel, provider, modelId } = options;
+    const createdNewSession = !sessionId;
+    if (createdNewSession) {
+      const project = encodeURIComponent(options.projectId || this.defaultProjectId);
+      const agent = encodeURIComponent(options.agentId || "ema_minimal");
+      const created = await this.requestJson<{ session: { sessionId: string } }>(
+        "POST", `/api/projects/${project}/agents/${agent}/sessions`, {
+          workspace: options.workspace || this.defaultWorkspace,
+          source: "cli", client: "cli",
+          ...(approvalMode && { approvalMode }),
+          ...(!ephemeral && options.title && { title: options.title }),
+          ...(provider && modelId && { provider, modelId }),
+        }, ephemeral ? undefined : options.signal,
+      );
+      sessionId = created.session.sessionId;
+    }
+    // Ordinary turns observe approvals; they never decide on the user's behalf.
+    const defaultApprovalDecision = approvalMode && (approvalMode === "allow-all" ? "allow" : "deny");
     const timeoutMs = options.timeoutMs ?? 180_000;
 
     const abortController = new AbortController();
     const abort = () => abortController.abort();
     options.signal?.addEventListener("abort", abort, { once: true });
-    const actorWatch = options.deleteAfter === false && options.timeoutMs === undefined;
+    const actorWatch = !ephemeral && options.timeoutMs === undefined;
     const watchdog = watchTurn(abortController, timeoutMs, actorWatch ? async () => {
       const result = await this.requestJson("GET",
         `/api/sessions/${encodeURIComponent(sessionId)}`, undefined, abortController.signal);
@@ -562,7 +494,20 @@ export class PenguinServerLLMClient {
     const toolCalls: ObservedToolCall[] = [];
     const blockedToolCalls: ObservedToolCall[] = [];
     const toolCallsById = new Map<string, ObservedToolCall>();
-    let toolCallsCount = 0;
+    // Either event may arrive first. Keep one record, but count only declarations.
+    function observe(call: ObservedToolCall) {
+      const id = call.toolCallId;
+      if (!id) return call;
+      const prior = toolCallsById.get(id);
+      if (!prior) {
+        toolCallsById.set(id, call);
+        return call;
+      }
+      prior.toolName ||= call.toolName;
+      prior.command ??= call.command;
+      if (!Object.keys(prior.arguments).length) prior.arguments = call.arguments;
+      return prior;
+    }
     let promptTokens = 0;
     let cachedTokens = 0;
     let thoughtsTokens = 0;
@@ -571,21 +516,18 @@ export class PenguinServerLLMClient {
 
     let iterator: ReturnType<typeof readSse> | null = null;
     let completedIdle = false;
-    let unused = options.createdNewSession && typeof prompt === "function";
+    let unused = createdNewSession && typeof prompt === "function";
     try {
       options.signal?.throwIfAborted();
-      if (options.patchBeforeStream && Object.keys(options.patchBeforeStream).length > 0) {
-        const patchPromise = this.requestJson(
-          "PATCH",
-          `/api/sessions/${encodeURIComponent(sessionId)}`,
-          options.patchBeforeStream,
-          abortController.signal,
-        );
-        if (options.swallowPatchError) {
-          await patchPromise.catch(() => {});
-        } else {
-          await patchPromise;
-        }
+      const patch = createdNewSession
+        ? thinkingLevel && { thinkingLevel }
+        : approvalMode && { approvalMode };
+      if (patch) {
+        const pending = this.requestJson("PATCH", `/api/sessions/${encodeURIComponent(sessionId)}`,
+          patch, abortController.signal);
+        // Thinking is a preference on a new actor. An approval change must succeed.
+        if (createdNewSession && !ephemeral) await pending.catch(() => {});
+        else await pending;
       }
 
       // Establish fresh idle permission only after the prompt is ready.
@@ -657,62 +599,26 @@ export class PenguinServerLLMClient {
               sawRunningAfterSubmit = true;
             } else if (
               ev.state === "idle" &&
-              (!options.requireRunningOrOutputBeforeIdle ||
+              (ephemeral ||
                 sawRunningAfterSubmit ||
                 reply.length > 0 ||
-                toolCallsCount > 0)
+                toolCalls.length > 0)
             ) {
               completedIdle = true;
               break;
             }
           }
-          if (ev.type === "approval_request" && options.defaultApprovalDecision && ev.toolCall?.payload?.tool_call_id) {
-            const payload = ev.toolCall.payload;
-            const toolCallId = String(payload.tool_call_id);
-            const toolName = String(payload.name || payload.tool_name || "");
-            const argsObj = parseToolArgs(payload.arguments);
-            const command =
-              typeof argsObj.command === "string"
-                ? argsObj.command
-                : typeof argsObj.cmd === "string"
-                  ? argsObj.cmd
-                  : undefined;
-
-            let decision: "allow" | "deny" = options.defaultApprovalDecision;
-            let deniedReason: string | undefined;
-            if (options.onApprovalRequest) {
-              const hookRes = await options.onApprovalRequest({
-                toolCallId,
-                toolName,
-                command,
-                arguments: argsObj,
-                raw: ev.toolCall,
-              });
-              if (typeof hookRes === "string") {
-                decision = hookRes;
-              } else {
-                decision = hookRes.decision;
-                deniedReason = hookRes.reason;
-              }
-            }
-
-            const existing = toolCallsById.get(toolCallId);
-            if (existing) {
-              existing.decision = decision;
-              if (deniedReason) existing.deniedReason = deniedReason;
-              if (decision === "deny") blockedToolCalls.push(existing);
-            } else {
-              const rec: ObservedToolCall = {
-                toolCallId,
-                toolName,
-                command,
-                arguments: argsObj,
-                decision,
-                ...(deniedReason ? { deniedReason } : {}),
-              };
-              toolCallsById.set(toolCallId, rec);
-              if (decision === "deny") blockedToolCalls.push(rec);
-            }
+          if (ev.type === "approval_request" && defaultApprovalDecision && ev.toolCall?.payload?.tool_call_id) {
+            const toolCallId = String(ev.toolCall.payload.tool_call_id);
+            const call = toolCall(ev.toolCall.payload);
+            const answer = options.onApprovalRequest
+              ? await options.onApprovalRequest({ ...call, toolCallId, raw: ev.toolCall })
+              : defaultApprovalDecision;
+            const decision = typeof answer === "string" ? answer : answer.decision;
+            const record = observe({ ...call, toolCallId });
+            record.decision = decision;
+            if (typeof answer !== "string" && answer.reason) record.deniedReason = answer.reason;
+            if (decision === "deny") blockedToolCalls.push(record);
 
             await this.requestJson(
               "POST",
@@ -759,33 +665,7 @@ export class PenguinServerLLMClient {
             if (p.type === "thinking" && typeof p.thinking === "string") {
               thinkings.push(p.thinking);
             } else if (p.type === "tool_call") {
-              toolCallsCount += 1;
-              const toolCallId =
-                typeof p.tool_call_id === "string" ? p.tool_call_id : undefined;
-              const toolName = String(p.name || p.tool_name || "");
-              const argsObj = parseToolArgs(p.arguments);
-              const command =
-                typeof argsObj.command === "string"
-                  ? argsObj.command
-                  : typeof argsObj.cmd === "string"
-                    ? argsObj.cmd
-                    : undefined;
-              const existing = toolCallId ? toolCallsById.get(toolCallId) : undefined;
-              const record: ObservedToolCall = existing
-                ? {
-                    ...existing,
-                    toolName: existing.toolName || toolName,
-                    command: existing.command ?? command,
-                    arguments:
-                      Object.keys(existing.arguments).length > 0 ? existing.arguments : argsObj,
-                  }
-                : {
-                    ...(toolCallId ? { toolCallId } : {}),
-                    toolName,
-                    ...(command !== undefined ? { command } : {}),
-                    arguments: argsObj,
-                  };
-              if (toolCallId) toolCallsById.set(toolCallId, record);
+              const record = observe(toolCall(p));
               toolCalls.push(record);
               options.onToolCall?.(record);
             } else if (p.type === "token_usage") {
@@ -827,7 +707,7 @@ export class PenguinServerLLMClient {
       if (iterator) {
         await iterator.return(undefined).catch(() => {});
       }
-      if (options.deleteAfter || unused) {
+      if (ephemeral || unused) {
         const deleted = await this.deleteSession(sessionId);
         if (!deleted) {
           console.warn(
@@ -846,10 +726,11 @@ export class PenguinServerLLMClient {
     });
 
     return {
+      createdNewSession,
       text: reply.trim(),
       thinking: thinkings.join("\n").trim(),
       sessionId,
-      toolCallsCount,
+      toolCallsCount: toolCalls.length,
       toolCalls,
       blockedToolCalls,
       metrics: {

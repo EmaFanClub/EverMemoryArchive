@@ -5,21 +5,18 @@ import { setImmediate as yieldToBackground } from "node:timers/promises";
 import { expect, it, onTestFinished, vi } from "vitest";
 import * as penguin from "@prismshadow/penguin-core";
 import { hash } from "node:crypto";
-import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
-import { ActorActions } from "../src/services/actor-actions.js";
-import { ActorHost } from "../src/services/actor-host.js";
-import { runObservation } from "../src/services/actor-runner.js";
-import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "../src/services/budget-ledger.js";
-import { getPersonaChatState } from "../src/services/chat-session.js";
-import { createCompanionRuntime } from "../src/services/companion-runtime.js";
-import { MemoryReaders } from "../src/services/memory-reader.js";
-import { createPersona } from "../src/services/persona-store.js";
-import { defaultMemory, localMemory, noMemory, type Memory } from "../src/services/session-memory.js";
-import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
-import { actorTools } from "./actor-tools.js";
+import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
+import { ActorHost, runObservation } from "@prism-shadow/ema-actor/host.js";
+import { openBudgetLedger } from "@prism-shadow/ema-penguin/meter.js";
+import { getPersonaChatState } from "@prism-shadow/ema-actor/chat.js";
+import { MemoryReaders } from "@prism-shadow/ema-memory";
+import { createPersona } from "@prism-shadow/ema-persona/store.js";
+import { defaultMemory, localMemory, noMemory, type Memory } from "@prism-shadow/ema-actor/memory.js";
+import { dispatchWorldInputToAgentSession } from "@prism-shadow/ema-actor/world-dispatch.js";
+import { actorTools, managedAt } from "./actor-tools.js";
 
 vi.mock("@prismshadow/penguin-core", async original => ({
   ...await original<typeof penguin>(), streamProjectModel: vi.fn(),
@@ -48,12 +45,10 @@ function pocket(): Memory {
 
 function fixture() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ema-port-")));
-  const actions = new ActorActions();
-  const mediaScratchpad = new EmaMediaScratchpad({ dir: join(home, "scratchpad") });
+  const mcp = new ActorMcp();
   onTestFinished(() => {
-    actions.dispose();
-    mediaScratchpad.dispose();
-    closeAllBudgetLedgers();
+    mcp.dispose();
+
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
@@ -85,15 +80,14 @@ function fixture() {
   const settle = vi.fn();
   const room = vi.fn(async (action: string | undefined) => ({ id: action, stage: "completed" }));
   const turns: { text: string; sessionId: string; from?: string }[] = [];
-  actions.mcpUrl = () => "http://127.0.0.1:7364/api/ema/mcp";
   // Keep session selection, MCP authorization and archive writes real; do not contact Penguin.
   vi.spyOn(PenguinServerLLMClient.prototype, "runInPersistentSession").mockImplementation(async (prompt, options = {}) => {
     const sessionId = options.sessionId ?? "h" + turns.length;
-    const text = typeof prompt === "function" ? await prompt(sessionId) : options.resumedPrompt ?? prompt;
+    const text = typeof prompt === "function" ? await prompt(sessionId) : prompt;
     expect(options.agentId).toBe(expectedActor);
     options.beforeSubmit?.(sessionId);
     options.onSubmitted?.();
-    const tools = actorTools(actions, sessionId, text);
+    const tools = actorTools(mcp, sessionId, text);
     if (text.includes("drop-this-turn")) throw Error("simulated disconnect");
     if (!tools.from && turns[0]?.from) await expect(tools.recall("question", turns[0].from)).rejects.toThrow("No matching EMA call");
     turns.push({ text, sessionId, from: tools.from });
@@ -108,8 +102,8 @@ function fixture() {
   function install(memory: (actor: string) => Memory) {
     const host = new ActorHost(home, cfg, () => { throw Error("offline"); }, undefined, memory);
     onTestFinished(() => host.dispose());
-    const actors = { actions, memory: host.memory.bind(host), port: () => undefined,
-      space: () => home, status: () => ({ state: "online" as const }),
+    const actors = { mcp, mcpUrl: () => "http://127.0.0.1:7364/api/ema/mcp", memory: host.memory.bind(host), port: () => undefined,
+      managed: managedAt(home), status: () => ({ state: "online" as const }),
       snapshot: () => ({ get recorded() { history(); return undefined; }, body }) };
     const owner = { actors, role, dataRoot: home, configPath: cfg.configPath, model,
       signal: new AbortController().signal, reserve: vi.fn(), settle };
@@ -126,13 +120,13 @@ function fixture() {
       expectedActor = persona;
       return runObservation({ ...owner, role: join(dir, persona) }, scene);
     };
-    return { actors, observe, send };
+    return { host, observe, send };
   }
-  return { home, cfg, role, id, dir, world, channel, mediaScratchpad, register, install, history, select, room, turns, settle };
+  return { cfg, role, id, dir, world, channel, register, install, history, select, room, turns, settle };
 }
 
 it("swaps memory without replacing the actor, its live senses or its task grants", async () => {
-  const { home, cfg, role, id, dir, world, channel, mediaScratchpad, register, install, history, select, room, turns, settle } = fixture();
+  const { cfg, role, id, dir, world, channel, register, install, history, select, room, turns, settle } = fixture();
   const at = new Date().toISOString();
   writeFileSync(join(role, "chat-session.json"), JSON.stringify({ ...getPersonaChatState(id, dir), messages: [
     { id: "old", speaker: "player", role: "user", at, world, channel, text: "old-sentinel" },
@@ -141,8 +135,14 @@ it("swaps memory without replacing the actor, its live senses or its task grants
   writeFileSync(join(role, "cognitive-state.json"), index);
   const first = "Meet at the green bench", second = "Which bench?";
   for (const memory of [defaultMemory, pocket, noMemory]) {
-    // Replacing open on a spread built-in must not inherit access to the private archive.
-    const { actors, observe, send } = install(actor => actor === "other" ? { ...defaultMemory(), ...pocket() } : memory());
+    const { host, observe, send } = install(actor => {
+      if (actor === "other") return { ...defaultMemory(), ...pocket() };
+      if (actor === "copy") {
+        const original = defaultMemory();
+        return { ...original, open: original.open };
+      }
+      return memory();
+    });
     await send(first);
     await send(second);
     await observe({ room, event: "clock", facts: { lamp: "live-light" } });
@@ -165,13 +165,9 @@ it("swaps memory without replacing the actor, its live senses or its task grants
       expect(history).not.toHaveBeenCalled();
       expect(select).not.toHaveBeenCalled();
       expect(cold.text + warm.text + alone.text).not.toMatch(/old-sentinel|prior-scene|old-body/);
-      if (memory === pocket) register("other");
-      const runtime = createCompanionRuntime({ actors, mediaScratchpad, dataRoot: home, emaConfig: cfg });
-      try {
-        expect(runtime.getOrCreateMicroDreamCoordinator(id, cfg)).toBeNull();
-        if (memory === pocket) expect(runtime.getOrCreateMicroDreamCoordinator("other", cfg)).toBeNull();
-        expect(runtime.deliveryStores.size).toBe(0);
-      } finally { await runtime.dispose(); }
+      if (memory === pocket) { register("other"); register("copy"); }
+      expect(host.dream(id, cfg)).toBeNull();
+      if (memory === pocket) for (const name of ["other", "copy"]) expect(host.dream(name, cfg)).toBeNull();
       expect(alone.text).not.toContain("memo:");
       if (memory === pocket) {
         expect(warm.text).toContain("memo:" + first);
@@ -202,7 +198,8 @@ it("swaps memory without replacing the actor, its live senses or its task grants
   const chat = getPersonaChatState(id, dir);
   expect(chat.messages.map(m => m.text)).toEqual(["old-sentinel", first, second, first, second,
     "another audience", failingLine, "after failure", first, second]);
-  const charges = getOrCreateBudgetLedgerForPersona(id, dir)!.listRecentEntries(10);
+  using ledger = openBudgetLedger(id, dir)!;
+  const charges = ledger.listRecentEntries(10);
   expect(charges.filter(row => /^(dream_d[01]|memory_recall)$/.test(row.category))).toEqual([]);
   expect(room.mock.calls.map(([action]) => action)).toEqual(["rest", "rest", "rest"]);
   expect(settle).toHaveBeenCalledTimes(3);

@@ -1,8 +1,8 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "./tsconfig.app.json",
   "compilerOptions": {
     "noEmit": true
   },
-  "include": ["src/cli/**/*"],
+  "include": ["src/**/*"],
   "exclude": ["node_modules", "dist", "tests/**/*"]
 }

@@ -7,16 +7,20 @@
  */
 
 import path from "node:path";
-import { Bind, Module } from "@prismshadow/penguin-core/plugin";
+import { Bind, Interface, Module, Use } from "@prismshadow/penguin-core/plugin";
 import type { Plugin } from "@prismshadow/penguin-core/plugin";
-import type { WorldSettings } from "@prism-shadow/ema-world/settings.js";
 import type { EmaWorld, SqliteWorldStore } from "@prism-shadow/ema-world";
+import type { BilibiliWorldOptions } from "./types.js";
 import { BilibiliWorld } from "./world.js";
-
-import { bilibiliTargets, settings } from "./config.js";
+import { media } from "./media.js";
 
 export const PACKAGE_NAME = "@penguinharness/ema-world-bilibili";
 export const WORLD_ID = "bilibili";
+
+@Interface()
+export abstract class PenguinPluginConfig {
+  abstract get(name: string): Record<string, unknown>;
+}
 
 @Module({
   contributes: {
@@ -34,6 +38,17 @@ export const WORLD_ID = "bilibili";
         preinstall: false,
       },
     ],
+    "PluginConfigProvider.groups": [
+      {
+        id: "ema-world-bilibili",
+        title: "EMA · Bilibili",
+        properties: {
+          rooms: { type: "list", title: "Live room IDs", titleZh: "直播间 ID", default: [] },
+          videoTargets: { type: "list", title: "Video IDs", titleZh: "关注视频 BV 号", default: [] },
+          dmTargets: { type: "list", title: "DM recipient UIDs", titleZh: "私信会话 UID", default: [] },
+        },
+      },
+    ],
     "UseEmaPlugin.worlds": [
       {
         id: "ema-world-bilibili.world",
@@ -47,35 +62,33 @@ export const WORLD_ID = "bilibili";
           media: true,
           voice: true,
         },
-        configFields: [
-          { key: "rooms", label: "直播间 ID 列表", type: "text", placeholder: "123456, 789012" },
-          { key: "videoTargets", label: "关注视频 BV 号", type: "text", placeholder: "BV1xx411c7mD" },
-          { key: "dmTargets", label: "私信会话 UID", type: "text", placeholder: "10001" },
-        ],
       },
     ],
   },
 })
 export class EmaWorldBilibiliPlugin {
-  @Bind("ema-world-bilibili.world") world = () => ({ moduleUrl: import.meta.url, settings });
+  @Use() private readonly pluginConfig!: PenguinPluginConfig;
+
+  @Bind("ema-world-bilibili.world") world = () => {
+    const { rooms, videoTargets, dmTargets } = this.pluginConfig.get("ema-world-bilibili");
+    const options: Record<string, unknown> = { rooms, videoTargets, dmTargets };
+    return { moduleUrl: import.meta.url, options, media };
+  };
 }
 
-export const createWorld = <C extends WorldSettings>(deps: {
-  config: C;
+export const createWorld = (deps: {
+  config: { world: { dataDir: string } };
+  options?: Pick<BilibiliWorldOptions, "rooms" | "videoTargets" | "dmTargets">;
   store: SqliteWorldStore;
   dbPath: string;
 }): EmaWorld => {
-  const bili = bilibiliTargets(deps.config);
-  const hasPollTargets =
-    (bili.rooms?.length ?? 0) > 0 ||
-    (bili.videoTargets?.length ?? 0) > 0 ||
-    (bili.dmTargets?.length ?? 0) > 0;
+  const { rooms = [], videoTargets = [], dmTargets = [] } = deps.options ?? {};
   return new BilibiliWorld({
-    rooms: bili.rooms,
-    videoTargets: bili.videoTargets,
-    dmTargets: bili.dmTargets,
+    rooms,
+    videoTargets,
+    dmTargets,
     userDataDir: path.join(deps.config.world.dataDir, "bilibili-profile"),
-    passive: !hasPollTargets,
+    passive: !rooms.length && !videoTargets.length && !dmTargets.length,
     dbPath: deps.dbPath,
   });
 };

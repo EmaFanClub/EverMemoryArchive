@@ -19,7 +19,7 @@ const positive=n=>Number.isSafeInteger(n)&&n>0;
 const lifted=g=>g.begin+2350;
 function bedside(l,now){
   const job=l.dwelling.current;
-  if(!l.pause&&l.view.phone!=="dry"&&job?.id==="sleep"&&job.start*1000<=now&&now<job.end*1000)return job;
+  if(!l.observer.timerPending&&l.view.phone!=="dry"&&job?.id==="sleep"&&job.start*1000<=now&&now<job.end*1000)return job;
 }
 function glance(l,now,job=bedside(l,now)){
   const g=live(l.glance,now);
@@ -81,7 +81,7 @@ export function body(l,seconds){
   const device=deviceView(l,now,g);
   if(device?.via==="phone")current.phone="hand";
   return {v:1,actor,source,space,at:now,current,
-    media:l.pause||l.delivery?[]:[...l.view.media],...(device&&{device:{...device}}),
+    media:l.observer.timerPending||l.delivery?[]:[...l.view.media],...(device&&{device:{...device}}),
     events:l.memory?.events?.(now)??[]};
 }
 

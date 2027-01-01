@@ -5,7 +5,8 @@ import {
   type HD0View as RoomView, type HD0Motion as RoomMotion,
 } from "./hd0-actions.js";
 import { privateLens } from "./private-lens.js";
-import type { Residence, WorldObservation } from "@prism-shadow/ema-penguin/observation.js";
+import type { Residence } from "@prism-shadow/ema-actor/clock.js";
+import type { World } from "@prism-shadow/ema-action";
 export { roomView, type RoomView, type RoomMotion };
 
 // Name the actor's movement, not the visitor's controls.
@@ -86,7 +87,7 @@ function describe(view: RoomView, busy: boolean, prior: RoomMotion | undefined, 
 // Describing the scene is optional. A direct verb uses the same live room gate
 // as the renderer; a separate change of attention never queues a second motor.
 export function roomWorld(view: RoomView, get: () => RoomMotion | undefined,
-                          set: (m: RoomMotion, motor: boolean) => void): NonNullable<WorldObservation["room"]> {
+                          set: (m: RoomMotion, motor: boolean) => void): World {
   return (action, args, check) => {
     check();
     const prior = get();

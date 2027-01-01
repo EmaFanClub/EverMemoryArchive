@@ -1,6 +1,6 @@
 import { hash } from "node:crypto";
-import { turnId, type LiveConversationTurn } from "@prism-shadow/ema-actor/evidence.js";
-import { memoryScope } from "./cognition/dialogue.js";
+import { turnId, type LiveConversationTurn } from "@prism-shadow/ema-cognition/evidence.js";
+import { audienceScope } from "@prism-shadow/ema-world/settings.js";
 import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "./records.js";
 import { readColdArchiveRecords } from "./archive/store.js";
 import { formatMemoryIndexMarkdown, planIndexMigration } from "./memory-index.js";
@@ -32,7 +32,7 @@ export function prepareDreamScene(
   const archiveRef = `archive://L0/${sceneId}`;
   const {world, channel} = first;
   const scope = !turns.every(t => t.world === world && t.channel === channel) ? undefined : world
-    ? memoryScope(world, channel, pin && {...pin, world: pin.world ?? world})
+    ? audienceScope(world, channel, pin && {...pin, world: pin.world ?? world})
     : pin?.channelId === channel ? pin.scope : undefined;
   const prompt = buildMicroDreamD0Prompt({
     targetCharacter, firstTurnIndex: first.turnIndex, lastTurnIndex: last.turnIndex, channels, archiveRef, newTurns: turns,

@@ -8,8 +8,6 @@ import { parseActivitiesConfig, type EmaActivitiesConfig } from "./activities.js
 import { parseBudgetConfig } from "@prism-shadow/ema-budget/config.js";
 import type { EmaBudgetPolicyConfig } from "@prism-shadow/ema-budget/pricing-policy.js";
 import { parseCognitionConfig, type EmaCognitionConfig } from "@prism-shadow/ema-cognition/profile.js";
-import { parseSensesConfig } from "@prism-shadow/ema-cognition/senses/config.js";
-import type { EmaSensesConfig } from "@prism-shadow/ema-cognition/senses/types.js";
 import { DEFAULT_GLOBAL_CONFIG_PATH, DEFAULT_PENGUIN_PROJECT_ID, resolveEmaPluginDataDir } from "./paths.js";
 import { memoryModelsFor, parseModelConfig, type EmaModelConfig } from "./model.js";
 import { parseSandboxConfig, type EmaGlobalSandboxConfig } from "./sandbox-policy.js";
@@ -19,7 +17,6 @@ export interface EmaGlobalConfig extends WorldSettings {
   personasDir: string;
   model?: EmaModelConfig;
   cognition?: EmaCognitionConfig;
-  senses?: EmaSensesConfig;
   activities?: EmaActivitiesConfig;
   budget?: EmaBudgetPolicyConfig;
   sandbox?: EmaGlobalSandboxConfig;
@@ -81,10 +78,7 @@ export function ensureEmaGlobalConfig(
     const initialDoc = {
       app_data_dir: appDataDir,
       personas_dir: personasDir,
-      world: {
-        data_dir: worldsDir,
-        installed_by_persona: {},
-      },
+      world: { data_dir: worldsDir },
     };
     fs.writeFileSync(configPath, stringifyToml(initialDoc), { mode: 0o600 });
   }
@@ -125,7 +119,6 @@ export function loadEmaGlobalConfigFromText(
   const appDataDir = requireNonEmptyString(parsed.app_data_dir, "app_data_dir", resolvedPath);
   const personasDir = requireNonEmptyString(parsed.personas_dir, "personas_dir", resolvedPath);
   const world = parseWorldSettings(parsed.world, resolvedPath);
-  const senses = parseSensesConfig(parsed.senses, resolvedPath);
   const cognition = parseCognitionConfig(parsed.cognition);
   const activities = parseActivitiesConfig(parsed.activities, resolvedPath);
   const budget = parseBudgetConfig(parsed.budget);
@@ -134,7 +127,6 @@ export function loadEmaGlobalConfigFromText(
 
   const cfg: EmaGlobalConfig = {
     configPath: resolvedPath, appDataDir, personasDir, world,
-    ...(senses && { senses }),
     ...(cognition && { cognition }),
     ...(activities && { activities }),
     ...(budget && { budget }),
@@ -144,4 +136,29 @@ export function loadEmaGlobalConfigFromText(
   // Reject incomplete actor model bindings at configuration time, not on the first live batch.
   for (const id of Object.keys(cognition?.personas ?? {})) memoryModelsFor(cfg, id);
   return cfg;
+}
+
+export type EmaPaths = Pick<EnsureEmaGlobalConfigOptions, "dataRoot" | "configPath" | "personasDir" | "appDataDir">;
+
+// Background services can keep using their own startup settings during a config rewrite.
+export function configReader(initial: EmaGlobalConfig) {
+  return () => {
+    try { return loadEmaGlobalConfig(initial.configPath); }
+    catch { return initial; }
+  };
+}
+
+function ensurePersonasDir(dir: string): string {
+  const absolute = path.resolve(dir);
+  fs.mkdirSync(absolute, { recursive: true });
+  return absolute;
+}
+
+export function resolveEmaConfig({ dataRoot, configPath, appDataDir, personasDir }: EmaPaths = {}): EmaGlobalConfig {
+  const cfg = ensureEmaGlobalConfig({ dataRoot, configPath, appDataDir, personasDir });
+  return personasDir && personasDir !== cfg.personasDir ? { ...cfg, personasDir: ensurePersonasDir(personasDir) } : cfg;
+}
+
+export function getPersonasDir(paths: EmaPaths = {}): string {
+  return paths.personasDir ? ensurePersonasDir(paths.personasDir) : resolveEmaConfig(paths).personasDir;
 }

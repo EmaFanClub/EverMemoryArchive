@@ -1,10 +1,9 @@
-import { loadOrigin, leaveOrigin } from "./origin.js";
 import { enterTeacher, leaveTeacher, refreshTeacherLinks, teacherActive } from "./teacher.js";
 import { remotePersonas } from "./remote-personas.js";
-import { studioEditActions, type RosterEntry, type StudioActions, type StudioEditAction } from "../workbenches/ema/ui/view.js";
+import { studioEditActions, type StudioEditAction } from "@prism-shadow/ema-transcript/studio.js";
+import type { RosterEntry, StudioActions } from "../workbenches/ema/ui/view.js";
 import { studioView } from "./view.js";
 import { readPersona, saveProfile } from "./profile.js";
-import { openVoiceSetup } from "./voice-setup.js";
 import { finishCreation, loadActivitySummary, openCompanionSettings, stopActivityRead } from "./companion-settings.js";
 import { editFetch, lastStudioEdit } from "./changes.js";
 import { renderModelSelector } from "./models.js";
@@ -15,6 +14,7 @@ import {
   CURRENT_MACHINE_ID,
   CURRENT_PROJECT_ID,
   apiUrl,
+  personaUrl,
   buttonById,
   editing,
   escapeHtml,
@@ -32,13 +32,13 @@ import {
 } from "./state.js";
 import {
   fillTeacherDraft, teacherExample, switchComposer, loadChatSession,
-  renderUseChatStream, renderWorkspaceBar,
+  renderUseChatStream,
 } from "./chat.js";
 import { leaveStage } from "./sound-stage.js";
 import { loadTrajectory, resetTrajectory } from "./trajectory.js";
 import { enterArchive, leaveArchive } from "./archive.js";
 import { renderTrainView, resetTrain } from "./train.js";
-import { loadWorldConfig, stopWorldPolling, syncWorldMode } from "./worlds.js";
+import { loadWorlds, stopWorldPolling } from "./worlds.js";
 import { loadBudgetSummary, refreshCurrentSpending, leaveBudget, syncBudgetMode } from "./budget.js";
 
 let personaLoadSeq = 0;
@@ -163,7 +163,7 @@ export async function choosePersona(person: string | RosterEntry) {
   const chat = !state.chatSending && loadChatSession();
   if (remote) return;
   void loadActivitySummary();
-  renderModelSelector();
+  void renderModelSelector();
   const selected = state.persona;
   void Promise.all([lastStudioEdit(id), chat]).then(([last]) => {
     if (last && state.step === "use" && state.persona === selected) studioView.renderReceipt(last, true);
@@ -252,7 +252,7 @@ export const studioActions: StudioActions = {
     cancelPersonaSelection();
     if (action === "example") return fillTeacherDraft(teacherExample());
     try {
-      if (action === "create" || action === "import" || action === "voice") return await openEdit(action);
+      if (action === "create" || action === "import") return await openEdit(action);
       if (!id || (state.step === "use" && state.currentId !== id)) return;
       if (action === "activity" && state.step === "use") {
         return inspect("companion-activity", companionLabel(id) + " · 自主活动", () => openCompanionSettings(action, id, "inspector"));
@@ -293,9 +293,8 @@ export const studioActions: StudioActions = {
           });
         case "worldStatus":
           return inspect("step-world", title("世界状态"), borrowed => {
-            if (borrowed) syncWorldMode();
-            else void loadWorldConfig();
-            return borrowed ? syncWorldMode : stopWorldPolling;
+            void loadWorlds();
+            return borrowed ? loadWorlds : stopWorldPolling;
           });
       }
     } catch (error) {
@@ -326,7 +325,6 @@ async function openEdit(action: StudioEditAction, id?: string, anchor?: StudioAn
   const target = { action, persona: id, anchor };
   switch (action) {
     case "create": return openEditor(target, "step-create", "创建伙伴", fillIdentity);
-    case "voice": return openEditor(target, "voice-service", "设置语音", openVoiceSetup);
     case "import": return openEditor(target, "import-backup", "从备份导入", openBackupImport);
   }
 
@@ -341,24 +339,19 @@ async function openEdit(action: StudioEditAction, id?: string, anchor?: StudioAn
   if (anchor?.signal.aborted || state.currentId !== id) return;
   switch (action) {
     case "persona": return edit("step-create", "资料与称呼", fillIdentity);
-    case "origin": return edit("step-origin", "出场设定", () => {
-      void loadOrigin();
-      return leaveOrigin;
-    });
-    case "memory": return edit("memory-drawer", "记忆与待办", () => {
+    case "memory": return edit("memory-drawer", "记忆与笔记", () => {
       enterArchive();
       return leaveArchive;
     });
     case "world": return edit("step-world", "世界连接", () => {
-      void loadWorldConfig();
+      void loadWorlds();
       return stopWorldPolling;
     });
     case "budget": return edit("step-budget", "预算与模型", () => {
       void loadBudgetSummary();
       return leaveBudget;
     });
-    case "workspace": return edit("workspace-editor", "工作区", renderWorkspaceBar);
-    case "model": return edit("model-dropdown", "对话模型", renderModelSelector);
+    case "model": return edit("model-preference", "对话模型", () => { void renderModelSelector(); });
     case "reset": return edit("reset-editor", "重置会话");
   }
 }
@@ -411,10 +404,10 @@ function openBackupImport() {
     const submitted = revision;
     submit.disabled = true;
     try {
-      const res = await editFetch(apiUrl("persona/backup/restore"), {
+      const res = await editFetch(personaUrl(targetPersonaId, "/backup"), {
         method: "POST", signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetPersonaId, backup }),
+        body: JSON.stringify({ backup }),
       });
       const data = await res.json();
       if (res.status !== 201 || data.ok !== true || data.personaId !== targetPersonaId) {
@@ -425,7 +418,7 @@ function openBackupImport() {
       if (active) {
         const r = data.restored || {};
         const syncNote = data.agentsMdSynced === false ? "（角色资料同步未完成）" : "";
-        showToast(`已恢复 ${data.personaId}：${r.memoryIndexScenes ?? 0} 条记忆、${r.coldArchiveScenes ?? 0} 条历史归档、${r.openLoops ?? 0} 条待办、${r.dreamJournal ?? 0} 篇日记${syncNote}`);
+        showToast(`已恢复 ${data.personaId}：${r.memoryIndexScenes ?? 0} 条记忆、${r.coldArchiveScenes ?? 0} 条历史归档、${r.dreamJournal ?? 0} 篇日记${syncNote}`);
         finishEdit(signal);
       }
       await fetchPersonasList(targetPersonaId, !openNow, selection);
@@ -496,6 +489,18 @@ export function renderPersonaCardsSection() {
   });
 }
 
+async function publishPersona(input: { cardId: string } | { id: string; name: string; owner: string; avatarDataUrl?: string }) {
+  const res = await editFetch(apiUrl("personas"), {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...input, projectId: CURRENT_PROJECT_ID }),
+  });
+  const data = await res.json();
+  const id = "cardId" in input ? input.cardId : input.id.toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+  if (!res.ok || !data.success || data.persona?.id !== id || ("cardId" in input && data.id !== id))
+    throw new Error(data.error || "无法核实伙伴创建结果。");
+  return data;
+}
+
 export async function importBuiltinCard(
   cardId: string,
   triggerBtn: HTMLButtonElement | null,
@@ -509,15 +514,7 @@ export async function importBuiltinCard(
     triggerBtn.textContent = "导入中...";
   }
   try {
-    const res = await editFetch(apiUrl("persona/import"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cardId, projectId: CURRENT_PROJECT_ID }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success || data.id !== cardId || data.persona?.id !== cardId) {
-      throw new Error(data.error || "无法核实角色卡导入结果。");
-    }
+    const data = await publishPersona({ cardId });
     if (signal?.aborted) return;
     await Promise.all([fetchPersonaCards(), fetchPersonasList(undefined, true)]);
     finishCreation(signal, data);
@@ -645,16 +642,9 @@ export async function saveOrCreateIdentity() {
       const field = inputById("input-persona-id")!;
       // Keep the same ID on the card if registration needs a retry.
       if (!field.value.trim()) field.value = "ema-" + crypto.randomUUID().slice(0, 13);
-      const id = field.value.trim();
-      const res = await editFetch(apiUrl("persona/create"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, name, owner: owner || "你", projectId: CURRENT_PROJECT_ID, avatarDataUrl: state.pendingCreateAvatarDataUrl || undefined }),
+      const data = await publishPersona({
+        id: field.value.trim(), name, owner: owner || "你", avatarDataUrl: state.pendingCreateAvatarDataUrl || undefined,
       });
-      const data = await res.json();
-      if (!res.ok || !data.success || data.persona?.id !== id.toLowerCase().replace(/[^a-z0-9_-]/g, "-")) {
-        throw new Error(data.error || "无法核实伙伴创建结果。");
-      }
       if (signal.aborted) return;
       void fetchPersonaCards();
       void fetchPersonasList(undefined, true);

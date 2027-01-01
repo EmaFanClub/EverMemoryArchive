@@ -128,8 +128,8 @@ export function offer(l,q,now){
 
 const wishKey=revision=>"w"+revision.toString(16);
 
-export function remember(l,turn,at,{speech,note}={}) {
-  const {q}=turn, {review}=q;
+export function remember(l,turn,at,{note}={}) {
+  const {q,speech}=turn, {review}=q;
   const visible=[q.lines,q.items,q.onMind,review,q.previous];
   if (note && copies(note,[visible,speech || null])) note=undefined;
   const used=lingering.impress(l,turn.memory,note,at);

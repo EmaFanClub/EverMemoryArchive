@@ -187,14 +187,14 @@ if (process.argv[2]==="--locomo") {
     return view({...chat,messages:[...chat.messages,row]},now);
   }
   function project(source,ids,now) {
-    const {frame,active}=source;
-    const missing=ids.filter(i=>i<active.seen-source.direct.visible);
+    const {frame,direct}=source;
+    const missing=ids.filter(i=>!direct.presented.includes(i));
     const picks=missing.map(i=>source.available.get(i)).filter(Boolean);
     const selection=picks.length?{now,picks}:undefined;
-    const cold=picks.length ? actorProjection(frame,"message",limit,selection) : source.direct;
+    const cold=picks.length ? actorProjection(frame,"message",limit,selection) : direct;
     assert.ok(Buffer.byteLength(cold.context)<=limit);
     const suffix=cold.visible-cold.recalled.length;
-    const included=ids.every(i=>i>=active.seen-suffix || cold.recalled.includes(i));
+    const included=ids.every(i=>cold.presented.includes(i));
     return {missing,picks,selection,cold,suffix,included};
   }
   async function measure(sessions,qa,last,co) {
@@ -218,8 +218,8 @@ if (process.argv[2]==="--locomo") {
     initial.available=available(directory);
     const recent=rows.filter(m=>now-m.at<=72*hour).length;
     const month=rows.filter(m=>now-m.at<=30*24*hour).length;
-    const carried=Math.min(recent,direct.visible);
-    if (direct.visible>=month) rolling.wholeMonth++;
+    const carried=direct.presented.filter(i=>now-rows[i].at<=72*hour).length;
+    if (direct.presented.filter(i=>now-rows[i].at<=30*24*hour).length===month) rolling.wholeMonth++;
     rolling.windows++;
     rolling.recent+=recent;
     rolling.carried+=carried;
@@ -321,11 +321,11 @@ if (process.argv[2]==="--locomo") {
     const pinned=execFileSync("git",["show",revision+":"+pinnedPath],{cwd:root,encoding:"utf8",env:{...process.env,GIT_NO_LAZY_FETCH:"1"}});
     // Keep the pinned selector, but supply the same authorized iterator as every other arm.
     const evidence=replace(pinned,'import { clip, dialogue, dialogueRow, evidence, type DialogueItem } from "./actor-memory.js";',
-      'import { actorEvidence, unseen, type DialogueItem } from "@prism-shadow/ema-actor/evidence.js";\n'+
+      'import { actorEvidence, unseen, type ActorAudience, type DialogueItem } from "@prism-shadow/ema-cognition/evidence.js";\n'+
       'import { clip } from "@prism-shadow/ema-cognition/context-perception.js";\n'+
       'import { dialogueRow, evidence } from "./dialogue.js";');
     const B=replace(evidence,'import { unseen, type ActorAudience, type ActorSession } from "./actor-session.js";',
-      'import type { ActorAudience, ActorSession } from "@prism-shadow/ema-actor";')+
+      'import type { ActorSession } from "@prism-shadow/ema-transcript/reader.js";')+
       "\nfunction dialogue(chat,actor,now,audience,active,range){return actorEvidence(chat,actor,now,audience).lines(active,range);}";
     const HC=readFileSync(new URL("packages/ema-memory/src/cognition/memory-association.ts",root),"utf8");
     function replace(code,call,off) {

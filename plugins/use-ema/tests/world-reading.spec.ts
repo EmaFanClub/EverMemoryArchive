@@ -10,13 +10,11 @@ import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { updateEmaActivitiesPersonaSection } from "@prism-shadow/ema-penguin/project-write.js";
 import { stringify } from "smol-toml";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { getAgentStateDir } from "../src/shared.js";
-import { ActorHost } from "../src/services/actor-host.js";
-import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
-import { originRequest } from "../src/services/origin-store.js";
-import { createPersona } from "../src/services/persona-store.js";
-import { getTrajectory } from "../src/services/trajectory.js";
-import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-routes.js";
+import { getAgentStateDir } from "@prism-shadow/ema-penguin/paths.js";
+import { ActorHost } from "@prism-shadow/ema-actor/host.js";
+import { createPersona } from "@prism-shadow/ema-persona/store.js";
+import { getTrajectory } from "@prism-shadow/ema-cognition/weekly-trail.js";
+import { registerHubStickerAndSurfRoutes } from "@prism-shadow/EverMemoryArchive/world/hub-sticker-surf-routes";
 import { actorTools } from "./actor-tools.js";
 import { openScene, withHD0 } from "./hd0.js";
 
@@ -29,7 +27,7 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
   onTestFinished(async () => {
     await host?.dispose();
     world?.dispose();
-    closeAllBudgetLedgers();
+
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.useRealTimers();
@@ -56,8 +54,6 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
   writeFileSync(projectConfigPath(home, "default_project"), stringify({ default_model: model, models: [{ ...model, pricing }] }));
 
   const pin = config().activities!.personas[id];
-  expect(originRequest(role, "POST", { id, confirm: true, revision: 0,
-    taste: { facets: [], skipGags: false, seek: [], skip: ["旧刊"] } }).status).toBe(200);
   expect(receivePlaceGuidance(role, pin, [{
     id: "note", world: "web", partId: "desk", sender: { id: "owner", name: "owner" },
     timestamp: Date.now(), content: "去逛：B站 / 灯塔",
@@ -76,12 +72,12 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
   });
   function boot() {
     world = registerHubStickerAndSurfRoutes(
-      {router: new SimpleEmaRouter()}, {loadLatestConfig: config}, new DiscoveryShelf(browse),
+      {router: new SimpleEmaRouter()}, config, new DiscoveryShelf(browse),
     );
     host = withHD0(new ActorHost(home, config(), openScene, undefined, undefined,
       async (actor, instance) => world.releaseActor(actor, instance)));
-    host.actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
-    host.actions.requestWorld = async (path, init, owner) => {
+    host.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
+    host.requestWorld = async (path, init, owner) => {
       if (owner !== "actor") throw Error("Not an actor request");
       const res = await world.ownerRequest(new Request("http://world" + path, init));
       if (!res.ok) throw Error("World request failed");
@@ -95,11 +91,11 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
   let pause: ReturnType<ActorHost["setEnabled"]> | undefined;
   const run = vi.spyOn(PenguinServerLLMClient.prototype, "runInPersistentSession").mockImplementation(async (prompt, opts) => {
     const sessionId = opts!.sessionId ?? crypto.randomUUID();
-    text = typeof prompt === "function" ? await prompt(sessionId) : opts!.resumedPrompt ?? prompt;
+    text = typeof prompt === "function" ? await prompt(sessionId) : prompt;
     opts!.beforeSubmit!(sessionId);
     opts!.onSubmitted?.();
-    const calls = vi.spyOn(host.actions, "call");
-    try { await step?.(actorTools(host.actions, sessionId, text)); }
+    const calls = vi.spyOn(host.mcp, "call");
+    try { await step?.(actorTools(host.mcp, sessionId, text)); }
     catch (error) { failure = error; } // Surface assertions outside the actor's normal error handling.
     const toolCallsCount = calls.mock.calls.length;
     calls.mockRestore();

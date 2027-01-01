@@ -1,43 +1,56 @@
 import { hash } from "node:crypto";
 import { contact } from "../../ema-world-qqbot/src/contact.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
-const local=(world:string)=>world==="qqbot"?{contact}:undefined;
-const actors={local,status:()=>({state:"unmanaged" as const}),port:()=>undefined,space:()=>undefined};
+const qq = { contact: contact("app") };
+const local = (world: string) => world === "qqbot" ? qq : undefined;
+const actors={local,status:()=>({state:"unmanaged" as const}),port:()=>undefined,managed:()=>undefined};
 import {it,expect,vi} from "vitest";
 import {existsSync,mkdirSync,mkdtempSync,writeFileSync,rmSync} from "node:fs";
 import {join} from "node:path";
+import { managedAt } from "./actor-tools.js";
 import {tmpdir} from "node:os";
 import {DatabaseSync} from "node:sqlite";
-import {inboxReport} from "@prism-shadow/ema-cognition/inbox-store.js";
+import {inboxReport, inboxModeFor as modeFor, recordInboxReceipt as recordReceipt} from "@prism-shadow/ema-cognition/inbox-store.js";
 import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
-import {createCompanionRuntime} from "../src/services/companion-runtime.js";
-import {claimedWorld} from "../src/services/world-dispatch.js";
-import {conversationCue,modeFor,priorityBasis,recordReceipt} from "../src/services/inbox-receipts.js";
+import { addressedElsewhere } from "@prism-shadow/ema-cognition/speaker.js";
+import { buildWorldAgentTurnPrompt } from "@prism-shadow/ema-cognition/world-turn.js";
+import {openInbox} from "@prism-shadow/ema-actor/inbox.js";
+import {claimedWorld} from "@prism-shadow/ema-actor/world-dispatch.js";
+import {createInbox} from "@prism-shadow/ema-actor/receipts.js";
 
 const route="qqbot:group:pair";
 const target:any={personaId:"fixture", latestCfg:{
   activities:{personas:{fixture:{world:"qqbot",channelId:route,allowRouteDrift:false}}},
-  world:{dataDir:".",bindings:{qqbot:"fixture"},sections:{qqbot:{app_id:"app",default_persona:"fixture",observer_groups:["group"],
+  world:{dataDir:".",bindings:{qqbot:"fixture"},sections:{qqbot:{observer_groups:["group"],
     observer_group_map:{pair:"group"},observer_user_map:{official:"101"},observer_bot_user_id:"202"}}}}};
 function msg(id:string,sender="official",partId=route,metadata:any={}):any{
   return {world:"qqbot",partId,sender:{id:sender,name:"test-name"},metadata,id,timestamp:1700000000000,content:"do not log this"};
 }
 it("one pinned conversation, two source identities; natural speech needs no @",()=>{
+  const cfg=structuredClone(target);
+  cfg.latestCfg.personasDir="fixture";
+  const inbox=createInbox(cfg.latestCfg.personasDir,{...actors,status:()=>({state:"offline"}),managed:()=>({offline:true})});
+  const basis=(input:ReturnType<typeof msg>)=>inbox.classify(input,cfg)?.basis;
   for(const sender of ["official","obs:101"]){
-    expect(priorityBasis(msg("a",sender),target,actors)).toBe("contact");
-    expect(priorityBasis(msg("a",sender,"elsewhere"),target,actors)).toBe("ordinary");
-    expect(priorityBasis(msg("a",sender,route,{partyAudience:"member"}),target,actors)).toBe("ordinary");
+    expect(basis(msg("a",sender))).toBe("contact");
+    expect(basis(msg("a",sender,"elsewhere"))).toBe("ordinary");
+    expect(basis(msg("a",sender,route,{partyAudience:"member"}))).toBe("ordinary");
   }
-  expect(priorityBasis(msg("a","outsider"),target,actors)).toBe("ordinary");
-  const changed=structuredClone(target);
-  changed.latestCfg.world.sections.qqbot.observer_user_map.second="303";
-  expect(priorityBasis(msg("a"),changed,actors)).toBe("ordinary");
-  expect(priorityBasis(msg("a","other",route,{audience:"mention"}),changed,actors)).toBe("direct");
-  expect(conversationCue([msg("a")],true)).toContain("双人对话");
-  expect(conversationCue([msg("a")],false)).toBe("");
-  expect(conversationCue([msg("a","obs:101",route,{partyAudience:"member"})],true)).toBe("");
+  expect(basis(msg("a","outsider"))).toBe("ordinary");
+  cfg.latestCfg.world.sections.qqbot.observer_user_map.second="303";
+  expect(basis(msg("a"))).toBe("ordinary");
+  expect(basis(msg("a","other",route,{audience:"mention"}))).toBe("direct");
+  const owner=msg("a","other",route,{audience:"direct"});
+  owner.sender.isOwner=true;
+  expect(basis(owner)).toBe("owner");
+  owner.metadata.partyAudience="companion";
+  expect(basis(owner)).toBe("reply");
+  owner.metadata.audience="other";
+  expect(basis(owner)).toBe("ordinary");
+  expect([msg("a"),owner].some(addressedElsewhere)).toBe(true);
+  expect(buildWorldAgentTurnPrompt([owner])).not.toContain("双人对话");
 });
 it("context is not a message: trace only original included lines on an eligible matching turn",async()=>{
  const { ContextPerception } = await import("@prism-shadow/ema-cognition/context-perception.js");
@@ -86,10 +99,9 @@ it("context handles stop at revocation, preserve failed turn status, and never a
 });
 it("a scoped contact may supply context, never an ACK; no route, text or sender retained",async()=>{
  const { ContextPerception } = await import("@prism-shadow/ema-cognition/context-perception.js");
- const { buildWorldAgentTurnPrompt } = await import("@prism-shadow/ema-cognition/world-turn.js");
- const {contactFor,contactTurn,encounter}=await import("../src/services/shared-turn.js");
+ const {contactFor,contactTurn,encounter}=await import("@prism-shadow/ema-actor/shared-turn.js");
  const {worldNames}=await import("@prism-shadow/ema-action");
- const {contextSink}=await import("../src/services/inbox-receipts.js");
+ const {contextSink}=await import("@prism-shadow/ema-actor/receipts.js");
  const {mkdirSync}=await import("node:fs");
  const base=mkdtempSync(join(tmpdir(),"context-handoff-")),home=process.env.HOME,profile=process.env.USERPROFILE;
  process.env.HOME=base;process.env.USERPROFILE=base;
@@ -123,7 +135,9 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
   // The present addressee is known without a memory provider or invitation privileges.
   save("shared-access",{...binding,route:grant.route,since:grant.since});
   const current=observe();
-  expect(conversationCue(batch,!!current.peer,"小舟")).toContain("小舟");
+  const addressed=buildWorldAgentTurnPrompt(batch,Date.now(),{pairedConversation:!!current.peer,protagonistName:"小舟"});
+  expect(addressed).toContain("双人对话");
+  expect(addressed).toContain("小舟");
   noInvitation(current);
   const stranger={...batch[0],sender:{id:"other",name:batch[0].sender.name}};
   save("shared-access",grant);
@@ -135,7 +149,7 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
   }
   const known=observe();
   expect(worldNames(encounter.remote(known).worlds)).toContain("invitation");
-  const paired=!!conversationCue(batch,!!known.peer);
+  const paired=!!known.peer&&!batch.some(addressedElsewhere);
   expect(paired).toBe(true);
   const ctx=tracker.turn(scope,paired);
   const prompt=buildWorldAgentTurnPrompt(batch,Date.now(),{contextLine:ctx.include,pairedConversation:paired});
@@ -162,14 +176,14 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
 it("no starvation, conversation order, deduplication, user-selectable scheduling",async()=>{
   for (const mode of ["prompt","balanced","arrival"] as const){
     const seen:string[]=[],log:any[]=[];
-    const q=new SimpleEmaInputBatcher({dbPath:":memory:",deferredAck:true,attention:{
-      classify:m=>({mode,actor:"fixture",basis:m.sender.id==="guest"?"ordinary":"direct"}),record:x=>{log.push(x);}
-    }});
+    const q=new SimpleEmaInputBatcher({dbPath:":memory:",deferredAck:true,attention:{record:x=>{log.push(x);}}});
+    const ordinary={mode,actor:"fixture",basis:"ordinary"} as const;
+    const direct={...ordinary,basis:"direct"} as const;
     try{
       q.onBatch(batch=>{seen.push(batch.map(m=>m.id).join("+"));});
-      q.push(msg("zero","guest","other"));
-      q.push(msg("one","guest"));q.push(msg("two"));q.push(msg("two"));
-      for(const n of ["a","b","c","d"])q.push(msg(n,"official",n));
+      q.push(msg("zero","guest","other"),ordinary);
+      q.push(msg("one","guest"),ordinary);q.push(msg("two"),direct);q.push(msg("two"),direct);
+      for(const n of ["a","b","c","d"])q.push(msg(n,"official",n),direct);
       await q.flush();
       expect(seen).toEqual(mode==="arrival"?["zero","one+two","a","b","c","d"]:["one+two","a","b","zero","c","d"]);
       expect(log.filter(x=>x.stage==="done")).toHaveLength(7);
@@ -243,7 +257,7 @@ it("only a new arrival changes the last recipient and interrupts a channel defer
     writeFileSync(join(dir,"persona.toml"),"");
   }
   const mediaScratchpad=new EmaMediaScratchpad({dir:join(dataRoot,"scratchpad")});
-  const runtime=createCompanionRuntime({dataRoot,emaConfig,mediaScratchpad});
+  const runtime=openInbox({dataRoot,emaConfig,mediaScratchpad});
   const send=(messageId:string,preferredPersonaId:string)=>runtime.dispatchToCompanion({
     worldId:world,channelId,preferredPersonaId,messageId,senderName:"visitor",content:"hello",
     metadata:preferredPersonaId==="new"?{audience:"mention"}:{},
@@ -258,9 +272,10 @@ it("only a new arrival changes the last recipient and interrupts a channel defer
     await send("two","new");
     expect(runtime.checkProactiveOutboundBrake({world,channelId}))
       .toEqual({allow:false,reason:"pending_inbound_on_channel"});
-    expect(runtime.deliveryStores.size).toBe(0);
+    const archives=()=>["old","new"].filter(id=>existsSync(join(emaConfig.personasDir,id,"activities.sqlite")));
+    expect(archives()).toEqual([]);
     await runtime.inputBatcher.flush();
-    expect(runtime.deliveryStores.size).toBe(2);
+    expect(archives()).toEqual(["old","new"]);
     const afterDrain=last();
     runtime.deferManager.schedule({world,channelId,seconds:60});
     await send("one","old");
@@ -279,7 +294,7 @@ it("only a new arrival changes the last recipient and interrupts a channel defer
 
 it("passive status: only a pinned one-peer route may distinguish open from closed",async()=>{
   const { SimpleEmaRouter } = await import("@prism-shadow/ema-world/router.js");
-  const {replyWindow}=await import("../src/services/inbox-receipts.js");
+  const {replyWindow}=await import("@prism-shadow/ema-actor/receipts.js");
   const {mkdtempDisposableSync}=await import("node:fs");
   using home=mkdtempDisposableSync(join(tmpdir(),"ema-paired-"));
   const actor=target.personaId, directory=join(home.path,actor);
@@ -289,13 +304,13 @@ it("passive status: only a pinned one-peer route may distinguish open from close
   const binding={v:1,key,actor,space:"studio:chat",project:"default_project",source:"e".repeat(64)};
   const cfg=structuredClone({...target.latestCfg,personasDir:home.path});
   const pin=cfg.activities.personas[actor];
-  const paired=contact.route(pin.world,pin.channelId,actor,cfg)!;
+  const paired=qq.contact.route(pin.world,pin.channelId,actor,cfg)!;
   const grant={...binding,route:sharedRoute(paired),since:Date.now()-1000};
   const proof=hash("sha256", JSON.stringify([key,binding.source,grant.route,grant.since]));
   const save=(name:string,data:object)=>writeFileSync(join(folder,name+".json"),JSON.stringify(data),{mode:0o600});
   save("grant",binding);
   const port={...binding,directory};
-  const owner={local,status:()=>({state:"online"}),space:()=>home.path,port:()=>port} as any;
+  const owner={local,status:()=>({state:"online"}),managed:managedAt(home.path),port:()=>port} as any;
   const router=new SimpleEmaRouter();
   let active=true,online=true,changed=()=>{};
   router.serve("/world/qqbot/status",()=>({configured:online,gatewayState:"ready",defaultPersona:actor,appId:"app"}));
@@ -322,13 +337,13 @@ it("passive status: only a pinned one-peer route may distinguish open from close
   pin.allowRouteDrift=true;
   expect(await status()).toBe("unknown");
   pin.allowRouteDrift=false;
-  const qq=cfg.world.sections.qqbot;
-  qq.observer_user_map.another="303";
+  const observers=cfg.world.sections.qqbot;
+  observers.observer_user_map.another="303";
   expect(await status()).toBe("unknown");
-  delete qq.observer_user_map.another;
-  qq.observer_groups.push("other");
+  delete observers.observer_user_map.another;
+  observers.observer_groups.push("other");
   expect(await status()).toBe("unknown");
-  qq.observer_groups.pop();
+  observers.observer_groups.pop();
   changed=()=>save("shared-access",{...grant,since:grant.since+1});
   expect(await status()).toBe("unknown");
 });

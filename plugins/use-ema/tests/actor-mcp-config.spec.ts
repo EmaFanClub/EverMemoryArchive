@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { afterEach, expect, it, vi } from "vitest";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import { runActorSession } from "@prism-shadow/ema-actor";
-import { ActorActions } from "../src/services/actor-actions.js";
-import { resolveActorContext, type ActorContext } from "../src/services/actor-context.js";
-import { createPersona } from "../src/services/persona-store.js";
-import { getAgentStateDir } from "../src/shared.js";
+import { receiveWorld } from "@prism-shadow/ema-actor";
+import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
+import type { Actors } from "@prism-shadow/ema-actor/host.js";
+import { actorConnection, resolveActorContext, type ActorContext } from "@prism-shadow/ema-actor/connection.js";
+import { createPersona } from "@prism-shadow/ema-persona/store.js";
+import { getAgentStateDir } from "@prism-shadow/ema-penguin/paths.js";
 
 const local = "http://127.0.0.1:7210/api/ema/mcp";
 let root: string;
@@ -20,48 +21,52 @@ afterEach(() => {
 function fixture(id = "scene-demo") {
   root = realpathSync(mkdtempSync(join(tmpdir(), "ema-mcp-")));
   const cfg = ensureEmaGlobalConfig({ dataRoot: root });
+  vi.stubGlobal("__EMA_WORLD_SKILL__", new URL("../skills/ema-world/SKILL.md", import.meta.url).href);
   createPersona({ id, name: "Demo", owner: "Fixture" }, cfg.personasDir, cfg);
   const state = getAgentStateDir(id, cfg), file = join(state, "system_config.yaml");
   const yaml = "# keep\nsystem_prompt: authored\ntools:\n  builtin: []\n  mcpServers:\n    - name: other\n      config: { command: other }\n";
   writeFileSync(file, yaml);
-  const actions = new ActorActions();
-  const actors = { actions, status: () => ({ state: "unmanaged" as const }),
-    port: () => undefined, space: () => undefined };
+  const actors: Actors = { mcp: new ActorMcp(), status: () => ({ state: "unmanaged" as const }),
+    port: () => undefined, managed: () => undefined };
   const runtime = { dataRoot: root, actors };
   vi.stubGlobal("fetch", vi.fn());
+  let opened = 0;
+  const host = {
+    async createSession() { return { sessionId: "s" + ++opened }; },
+    async run(sessionId: string) { return { sessionId, queued: true }; },
+    async sessionResult() { return { status:"completed" as const, text:"", error:null }; },
+  };
   const load = (url?: string, projectId?: string) => {
-    actions.mcpUrl = () => url;
-    return resolveActorContext(id, cfg.personasDir, { globalCfg: cfg, runtime, projectId, provider: "fixture", modelId: "fixture" });
+    actors.mcpUrl = () => url;
+    return resolveActorContext(id, cfg.personasDir, { globalCfg: cfg, runtime, projectId, provider: "fixture", modelId: "fixture" }, host);
   };
   const skill = join(state, "skills", "ema-world", "SKILL.md");
   return { cfg, id, file, state, skill, load, yaml, read: () => readFileSync(file, "utf8") };
 }
 
-function transport({ chat, projectId: project }: ActorContext) {
-  let opened = 0;
-  return async (identity: string) => {
-    const turn = await runActorSession(chat, { transport: "penguin", project, identity },
-      async ({active}) => ({ sessionId: active?.handle ?? "s" + ++opened }));
-    turn.commit(chat);
-    return chat.actorSession!;
-  };
+async function run(ctx: ActorContext) {
+  const audience = { world:"web", channel:"inbox" };
+  const { saved } = await receiveWorld(ctx.chat, actorConnection(ctx, { audience }), {
+    ...audience, defer:{ waitedSeconds: 60 }, options:{}, confirmed:[],
+  });
+  return saved.actorSession!;
 }
 
 it("refreshes a transport with obsolete argument shapes once without changing the Actor session", async () => {
-  const f = fixture(), ctx = await f.load(local), run = transport(ctx);
+  const f = fixture(), ctx = await f.load(local);
   const before = JSON.parse(ctx.identity);
   // The previous handle discovered the same tool names with different inputs.
   before[before.length - 1] = ["post", "act", "recall"];
-  const first = await run(JSON.stringify(before));
-  expect(await run(ctx.identity)).toMatchObject({ id: first.id, handle: "s2" });
-  expect(await run((await f.load(local)).identity)).toMatchObject({ id: first.id, handle: "s2" });
+  const first = await run({ ...ctx, identity: JSON.stringify(before) });
+  expect(await run(await f.load(local))).toMatchObject({ id: first.id, handle: "s2" });
+  expect(await run(await f.load(local))).toMatchObject({ id: first.id, handle: "s2" });
 });
 
 it("adds the local tools to an existing unmanaged EMA persona and reconnects on endpoint changes", async () => {
-  const f = fixture(), ctx = await f.load(), run = transport(ctx);
+  const f = fixture(), ctx = await f.load();
   expect(f.read()).toBe(f.yaml);
-  const first = await run(ctx.identity);
-  const connect = async (url: string) => run((await f.load(url)).identity);
+  const first = await run(ctx);
+  const connect = async (url: string) => run(await f.load(url));
   expect(await connect(local)).toMatchObject({ id: first.id, handle: "s2" });
   const inode = statSync(f.file, { bigint: true }).ino;
   expect(await connect(local)).toMatchObject({ id: first.id, handle: "s2" });

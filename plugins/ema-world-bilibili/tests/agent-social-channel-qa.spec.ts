@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { SimpleEmaRouter, type EmaCtx, type EmaActor } from "@prism-shadow/ema-world";
+import { SimpleEmaRouter, type EmaCtx, type WorldCaller } from "@prism-shadow/ema-world";
 import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
 import { PenguinChannelWorld } from "@prism-shadow/ema-penguin";
 import {
@@ -32,7 +32,7 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
   let dbPath: string;
 
   const mockEnv = { PENGUIN_AGENT_ID: "emafanclub_ema_dev" };
-  const companionActor: EmaActor = {
+  const companionCaller: WorldCaller = {
     id: "actor:ema-companion",
     name: "Ema Lifelong Companion",
     session: "session-2026-11-09-agent-qa",
@@ -337,13 +337,13 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
 
       // 3. Scenario: Agent receives an instruction in Penguin Org Channel:
       // "Board instruction: Please broadcast live room start notification on Bilibili"
-      penguinWorld.interact(ctx, companionActor, "ch_ema_dev_ops", "reply", "收到任务，正在向 Bilibili 直播间 123456 同步开播弹幕。");
+      penguinWorld.interact(ctx, companionCaller, "ch_ema_dev_ops", "reply", "收到任务，正在向 Bilibili 直播间 123456 同步开播弹幕。");
 
       // 4. Agent inspects Bilibili live room and sends danmaku action
       const liveRoom = await router.read<BilibiliChannel>("/world/bilibili/channels/room:123456");
       expect(liveRoom.channel_kind).toBe("live_room");
 
-      bilibiliWorld.interact(ctx, companionActor, "danmaku.send", {
+      bilibiliWorld.interact(ctx, companionCaller, "danmaku.send", {
         roomId: "123456",
         message: "【系统通告】Ema 伴侣与开发组全线连接正常，直播互动开始 ✨",
       });
@@ -424,7 +424,7 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
       const handle = world.start(ctx);
 
       // --- Scenario A: Agent responds to fan comment under video ---
-      world.interact(ctx, companionActor, "comment.reply", {
+      world.interact(ctx, companionCaller, "comment.reply", {
         targetId: "BV1xx411c7mD",
         message: "感谢关注！你的意见对 Ema 的进化至关重要。",
         rootId: "comment-root-99",
@@ -439,7 +439,7 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
       expect(videoItems.items.some((i) => i.content.includes("你的意见对 Ema 的进化至关重要"))).toBe(true);
 
       // --- Scenario B: Agent likes top fan comment ---
-      world.interact(ctx, companionActor, "comment.like", {
+      world.interact(ctx, companionCaller, "comment.like", {
         postId: "BV1xx411c7mD",
         commentId: "comment-fan-star",
       });
@@ -448,11 +448,11 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
 
       // --- Scenario C: The agent chooses if and how to respond to a gift ---
       const message = "小电视刚好赶上这一段！";
-      world.interact(ctx, companionActor, "danmaku.send", { roomId: "123456", message });
+      world.interact(ctx, companionCaller, "danmaku.send", { roomId: "123456", message });
       expect(capturedOutbound.danmaku).toEqual([{ roomId: "123456", message }]);
 
       // --- Scenario D: Agent publishes companion milestone dynamic ---
-      world.interact(ctx, companionActor, "post.publish", {
+      world.interact(ctx, companionCaller, "post.publish", {
         message: "【伴侣日记】今天与大家在直播间度过了温暖的时光，明天见！🌙",
       });
       expect(capturedOutbound.dynamics.length).toBe(1);
@@ -464,7 +464,7 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
       expect(dynamicItems.items.some((i) => i.content.includes("今天与大家在直播间度过了温暖的时光"))).toBe(true);
 
       // --- Scenario E: Agent replies to direct message fan inquiry ---
-      world.interact(ctx, companionActor, "dm.send", {
+      world.interact(ctx, companionCaller, "dm.send", {
         mid: "1001",
         message: "私信已收到！伴侣记忆模型已为你更新档案。",
       });
@@ -488,26 +488,26 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
 
       // 1. Agent privacy guardrail: Rejects attempt to leak local files or secrets
       expect(() => {
-        world.interact(ctx, companionActor, "danmaku.send", {
+        world.interact(ctx, companionCaller, "danmaku.send", {
           roomId: "123456",
           message: "调试信息：配置文件在 /home/rei/repos/.vault.toml",
         });
       }).toThrow(BilibiliContentFilterError);
 
       expect(() => {
-        world.interact(ctx, companionActor, "post.publish", {
+        world.interact(ctx, companionCaller, "post.publish", {
           message: "API 密钥为 sk-123456789012345678901234567890",
         });
       }).toThrow(BilibiliContentFilterError);
 
       // 2. Agent anti-flooding guardrail: Prevents rapid-fire loops
-      world.interact(ctx, companionActor, "danmaku.send", {
+      world.interact(ctx, companionCaller, "danmaku.send", {
         roomId: "123456",
         message: "合规弹幕消息 1",
       });
 
       expect(() => {
-        world.interact(ctx, companionActor, "danmaku.send", {
+        world.interact(ctx, companionCaller, "danmaku.send", {
           roomId: "123456",
           message: "过快发送的弹幕消息 2",
         });

@@ -6,6 +6,12 @@ import { join, resolve } from "node:path";
 const packages = resolve("../../packages");
 const noExternal: string[] = [];
 const paths: Record<string, string[]> = {};
+// The host and its browser contract both bundle the workspace application, never the CLI.
+if (resolve(".") === resolve("../../plugins/use-ema")) {
+  const app = "@prism-shadow/EverMemoryArchive";
+  noExternal.push(app);
+  paths[app + "/*"] = [resolve(packages, "ema/src/*.ts")];
+}
 for (const dir of readdirSync(packages, { withFileTypes: true })) {
   if (!dir.isDirectory()) continue;
   const root = join(packages, dir.name);

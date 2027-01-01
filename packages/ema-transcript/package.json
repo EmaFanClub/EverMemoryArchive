@@ -1,0 +1,20 @@
+{
+  "name": "@prism-shadow/ema-transcript",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./bubble.js": "./dist/bubble.js",
+    "./reader.js": "./dist/reader.js",
+    "./store.js": "./dist/store.js",
+    "./studio.js": "./dist/studio.js",
+    "./trajectory.js": "./dist/trajectory.js",
+    "./turn-receipts.js": "./dist/turn-receipts.js"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  }
+}

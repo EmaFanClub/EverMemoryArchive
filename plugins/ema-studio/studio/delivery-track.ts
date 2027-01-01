@@ -1,5 +1,5 @@
 import { planSmileTiming, smilePhase } from "@prism-shadow/ema-action-motion";
-import { deliveryStyle, isDelivery, type Delivery } from "@penguinharness/use-ema/companion-contract";
+import { deliveryStyle, isDelivery, type Delivery } from "@prism-shadow/ema-transcript/bubble.js";
 
 export type Pose = [number, number, number, number];
 

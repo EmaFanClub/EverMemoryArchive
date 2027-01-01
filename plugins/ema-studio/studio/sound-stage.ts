@@ -1,9 +1,9 @@
-import { isDelivery, isStudioSource } from "@penguinharness/use-ema/companion-contract";
+import { isDelivery, isStudioSource } from "@prism-shadow/ema-transcript/bubble.js";
 import type { ChatMessageItem } from "./types.js";
 import { deliveryTrack, readingMs } from "./delivery-track.js";
 import { portraitKey, portraitStore, choosePortrait, snapshot, type Portrait } from "./portrait.js";
 import { petEngine, PetUnavailable } from "./pet-engine.js";
-import { apiUrl, showToast, state } from "./state.js";
+import { personaUrl, showToast, state } from "./state.js";
 import { theatre } from "./theatre.js";
 import {
   localEngine,
@@ -205,12 +205,9 @@ async function play(id: string, turn?: ReturnType<typeof motion.listen>) {
     const key = JSON.stringify([who, id, msg.at, msg.text, delivery]);
     let buffer = last?.key === key ? last.audio : undefined;
     if (!buffer) {
-      const res = await fetch(apiUrl("persona/voice"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: who, messageId: id }),
-        signal: op.abort.signal,
-        cache: "no-store",
+      const res = await fetch(personaUrl(who, `/messages/${encodeURIComponent(id)}/playback`), {
+        method: "POST", mode: "same-origin", redirect: "error", cache: "no-store", signal: op.abort.signal,
+        headers: { "Content-Type": "application/json" }, body: "{}",
       });
       if (!current()) return;
       if (!res.ok || !res.headers.get("content-type")?.startsWith("audio/mpeg")) {
@@ -219,7 +216,7 @@ async function play(id: string, turn?: ReturnType<typeof motion.listen>) {
         stopSpeech();
         info(
           res.status === 503
-            ? "尚未配置语音服务"
+            ? "语音暂不可用，请到「伙伴设置 → 调整音色」检查设置"
             : res.status === 404
               ? "这句已不可用"
               : code === "too_long"

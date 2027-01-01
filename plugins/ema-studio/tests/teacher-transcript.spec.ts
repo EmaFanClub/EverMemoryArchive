@@ -140,7 +140,7 @@ it("distinguishes a local stop from the same aborted request and user_abort on r
 it("binds Studio actions only to the successful main reply and its task start", () => {
   const view = teacherTranscript();
   const begin = { ...taskBegin(), timestamp: "2026-12-28T01:00:00.000Z" };
-  const draft = "[创建伙伴](#studio/create)", reply = "[设置语音](#studio/voice)";
+  const draft = "[创建伙伴](#studio/create)", reply = "[查看开销](#studio/budget/aid)";
   [begin, userText(reply), requestBegin(), partialText("start", draft)].forEach(view.accept);
   expect(view.rows.at(-1)).toEqual({ kind: "assistant", text: draft });
   [partialText("stop"), assistantText(draft), toolCall({ name: "查找", arguments: "{}", toolCallId: "a" }), requestEnd("completed"),

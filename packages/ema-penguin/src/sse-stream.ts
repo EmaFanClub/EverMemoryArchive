@@ -1,4 +1,4 @@
-// Penguin session types and turn watchdog.
+import type { ChatApprovalMode, DefaultChatThinkingLevel } from "@prismshadow/penguin-core";
 
 // A chunk boundary is not a newline. Starting a new request or using a tool
 // ends the preamble. Live delivery and trace replay follow the same rule.
@@ -22,7 +22,7 @@ export interface LlmCallOptions {
   projectId?: string;
   provider?: string;
   modelId?: string;
-  thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
+  thinkingLevel?: DefaultChatThinkingLevel;
   workspace?: string;
   /** Explicit absolute deadline. Persistent sessions otherwise use an inactivity watchdog. */
   timeoutMs?: number;
@@ -81,7 +81,7 @@ export interface ForkSessionOptions extends LlmCallOptions {
   /** Optional explicit trace position to fork from; defaults to latest completed assistant reply. */
   forkPosition?: ForkTracePosition;
   /** Approval mode enforced via PATCH immediately after fork creation (default: "always-ask"). */
-  approvalMode?: "allow-all" | "deny-all" | "read-only" | "always-ask";
+  approvalMode?: ChatApprovalMode;
 }
 
 export interface ForkSessionResult {
@@ -100,7 +100,7 @@ export interface PersistentSessionOptions extends LlmCallOptions {
   /** Reuse an existing Penguin session ID if available; creates a new one if omitted or 404. */
   sessionId?: string;
   /** Only explicit owners (e.g. the test firewall) set policy. Otherwise Penguin owns it. */
-  approvalMode?: "allow-all" | "deny-all" | "read-only" | "always-ask";
+  approvalMode?: ChatApprovalMode;
   /** Optional title shown when creating a new persistent session. */
   title?: string;
   /**
@@ -188,21 +188,4 @@ export function extractJsonFromLlm<T = any>(rawText: string): T {
     .trim();
 
   return JSON.parse(cleaned) as T;
-}
-
-export function parseToolArgs(rawArgs: unknown): Record<string, unknown> {
-  if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
-    return rawArgs as Record<string, unknown>;
-  }
-  if (typeof rawArgs === "string" && rawArgs.trim()) {
-    try {
-      const parsed = JSON.parse(rawArgs);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>;
-      }
-    } catch {
-      // ignore malformed JSON
-    }
-  }
-  return {};
 }

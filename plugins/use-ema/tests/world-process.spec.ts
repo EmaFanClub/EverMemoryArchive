@@ -1,6 +1,6 @@
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { ChildProcess } from "node:child_process";
-import { on } from "node:events";
+import { on, once } from "node:events";
 import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,18 +9,20 @@ import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
-import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
+import { bindWorld } from "@prism-shadow/ema-penguin/project-write.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
-import { WorldProcess } from "../src/world-client.js";
-import { pairedRoom, RoomProcess } from "../src/children.js";
-import { createCompanionRuntime, type CompanionRuntime } from "../src/services/companion-runtime.js";
-import { ActorHost } from "../src/services/actor-host.js";
-import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
-import { createPersona } from "../src/services/persona-store.js";
-import { noMemory } from "../src/services/session-memory.js";
-import { getAgentStateDir } from "../src/shared.js";
+import { startEma } from "@prism-shadow/EverMemoryArchive/main";
+import { pairedRoom } from "@prism-shadow/ema-actor/private-chat.js";
+import { WorldProcess } from "@prism-shadow/ema-world/world-client.js";
+import { RoomProcess, type RoomLaunch } from "@prism-shadow/ema-world/children.js";
+import { openInbox, type Inbox } from "@prism-shadow/ema-actor/inbox.js";
+import { ActorHost } from "@prism-shadow/ema-actor/host.js";
+import { createPersona } from "@prism-shadow/ema-persona/store.js";
+import { noMemory } from "@prism-shadow/ema-actor/memory.js";
+import { getAgentStateDir } from "@prism-shadow/ema-penguin/paths.js";
 import { actorTools } from "./actor-tools.js";
 
+const worldEntry = new URL("../dist/world-main.js", import.meta.url);
 const entry = (id: string) => ({
   worldId: id, displayName: id, contributionId: id,
   moduleUrl: new URL("./fixtures/" + id + ".mjs", import.meta.url).href,
@@ -50,7 +52,7 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
   };
   world.router.serve("/world/memory/fixture", () => ({ pid: process.pid }));
   try {
-    await world.start({ dataRoot: root.path, configPath, entries: [entry("qqbot"),entry("web")] }, host as unknown as CompanionRuntime);
+    await world.start({ entry: worldEntry, dataRoot: root.path, configPath, entries: [entry("qqbot"),entry("web")] }, host as unknown as Inbox);
     expect(world.mounted.has("hd0")).toBe(false);
     expect(world.residence).toBeUndefined();
     await expect(world.openScene(root.path, undefined, vi.fn(), vi.fn())).rejects.toThrow("residence_missing");
@@ -62,7 +64,9 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
       accepted: true, unmapped: false,
       reply: { replyText: String(pid), handledByAgent: true }, media: { updatedInPlace: true },
     });
-    expect(media).toHaveBeenCalledTimes(1);
+    expect(media).toHaveBeenCalledExactlyOnceWith({
+      worldId: "qqbot", channelId: "group", messageId: "item", attachment: { kind: "sticker" },
+    });
     const [message] = (await world.enrich("qqbot", [{} as EmaInput]))!;
     expect(bind.mock.calls[0][0]).toBe((message.metadata!.recentGroupContext as object[])[0]);
     expect(await world.router.read("/world/qqbot/ack")).toBe(true);
@@ -108,13 +112,13 @@ it("routes an inbound actor's act back to the bound plugin, never bypassing its 
   const agent = getAgentStateDir(id, cfg);
   mkdirSync(agent, { recursive: true });
   writeFileSync(join(agent, "system_config.yaml"), "{}");
-  updateEmaWorldConfig(cfg.configPath, w => { w.bindings = { gallery: id }; });
+  await bindWorld(cfg.configPath, undefined, "gallery", id);
   writeFileSync(cfg.configPath, '\n[model.personas.reader]\nprovider="custom"\nmodel_id="offline"\n', { flag: "a" });
   const actors = new ActorHost(dataRoot, cfg, undefined,
     async (path, init) => (await world.router.app.request(path, init)).json(), noMemory);
-  actors.actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
+  actors.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
   const mediaScratchpad = new EmaMediaScratchpad({ dir: join(dataRoot, "scratch") });
-  const runtime = createCompanionRuntime({ actors, dataRoot, emaConfig: cfg, mediaScratchpad, worldClient: world });
+  const runtime = openInbox({ actors, dataRoot, emaConfig: cfg, mediaScratchpad, worldClient: world });
   const moduleUrl = "data:text/javascript," + encodeURIComponent(`
     export const WORLD_ID = "gallery";
     export function createWorld({ dispatchToCompanion }) {
@@ -138,14 +142,14 @@ it("routes an inbound actor's act back to the bound plugin, never bypassing its 
     const text = typeof prompt === "function" ? await prompt(sessionId) : prompt;
     opts!.beforeSubmit!(sessionId);
     opts!.onSubmitted?.();
-    const { act, post } = actorTools(actors.actions, sessionId, text);
+    const { act, post } = actorTools(actors.mcp, sessionId, text);
     const first = !receipts.length;
     if (first) receipts.push(await act("gallery", "buy"), await act("gallery", "next"));
     receipts.push(await post(["hello"]), await act("gallery", "back"));
     return { sessionId, createdNewSession: !opts!.sessionId, text: "", thinking: "", toolCallsCount: first ? 4 : 2, metrics: emptyMetrics() };
   });
   try {
-    await world.start({ dataRoot, configPath: cfg.configPath, entries: [{ ...entry("gallery"), moduleUrl }] }, runtime);
+    await world.start({ entry: worldEntry, dataRoot, configPath: cfg.configPath, entries: [{ ...entry("gallery"), moduleUrl }] }, runtime);
     runtime.start();
     for (let i = 0; i < 2; i++) {
       await world.router.read("/world/gallery/in");
@@ -162,7 +166,7 @@ it("routes an inbound actor's act back to the bound plugin, never bypassing its 
   } finally {
     run.mockRestore();
     await runtime.dispose(); await actors.dispose(); await world.dispose();
-    mediaScratchpad.dispose(); closeAllBudgetLedgers();
+    mediaScratchpad.dispose();
   }
 });
 
@@ -170,7 +174,7 @@ it("only the selected residence receives checkpoints and can publish to its live
   using root = mkdtempDisposableSync(join(tmpdir(), "ema-residence-"));
   const world = new WorldProcess();
   const port = { open: vi.fn(), watch: vi.fn() };
-  const resident = vi.fn((id:string) => pairedRoom(id, { port: () => port }));
+  const resident = vi.fn((id:string) => pairedRoom(id, { actors: { port: () => port } }));
   const room = new RoomProcess(world, resident);
   const bind = vi.spyOn(world, "bindRoom");
   const { configPath } = ensureEmaGlobalConfig({ dataRoot: root.path });
@@ -200,7 +204,7 @@ it("only the selected residence receives checkpoints and can publish to its live
   });
   const first = vi.fn(), second = vi.fn(), retired = vi.fn();
   try {
-    await world.start({ dataRoot: root.path, configPath, residence: "loft",
+    await world.start({ entry: worldEntry, dataRoot: root.path, configPath, residence: "loft",
       entries: [fixture("gallery"), fixture("loft")] }, {} as never);
     expect(world.residence).toBe("loft");
     // A prior pairing cannot look up the new resident, even under the same actor id.
@@ -243,7 +247,7 @@ it("rejects concurrent World boot and drops pending calls on an unexpected exit,
   using root = mkdtempDisposableSync(join(tmpdir(), "ema-failed-"));
   const world = new WorldProcess(), other = new WorldProcess();
   const {configPath} = ensureEmaGlobalConfig({dataRoot: root.path});
-  const opts = { configPath, dataRoot: root.path };
+  const opts = { entry: worldEntry, configPath, dataRoot: root.path };
   try {
     const start = () => world.start({ ...opts, entries: [{...entry("web"), worldId:"wrong"}] }, {} as never)
       .catch((error: Error) => error.message);
@@ -274,47 +278,54 @@ async function probeRoom(child: ChildProcess, probe: object): Promise<{frame: un
   throw Error("no Room reply");
 }
 
-it("shares failed Room readiness through child exit, then starts one replacement", async () => {
+it("shares failed Room readiness through child exit, then starts one replacement without lending local grants", async () => {
   using root = mkdtempDisposableSync(join(tmpdir(), "ema-room-retry-"));
   const bindRoom = vi.fn<WorldProcess["bindRoom"]>();
-  const room = new RoomProcess({bindRoom, residence: homeWorld.worldId});
-  const start = () => room.start(roomPlan(root.path), 0);
+  const resident = vi.fn(() => undefined), plan = roomPlan(root.path);
+  const room = new RoomProcess({bindRoom, residence: homeWorld.worldId}, resident);
+  const start = () => room.remote(plan, 0);
   let during!: Promise<void>;
   bindRoom.mockImplementationOnce(child => {
     child.once("exit", () => queueMicrotask(() => { during = start(); }));
     throw Error("bind failed");
   });
   try {
+    await expect(room.remote({
+      ...plan, args: [plan.args[0], "--host", "@actor"],
+      env: {...plan.env, EMA_ROOM_LOCAL: "1", EMA_ROOM_ACTOR: "A"},
+    }, 0)).rejects.toThrow("Room actor offline");
+    expect(resident).not.toHaveBeenCalled();
     await expect(start()).rejects.toThrow("room start");
     await expect(during).rejects.toThrow("room start");
     await Promise.all([start(), start()]);
+    await expect(room.start(plan, 0)).rejects.toThrow("room start");
     expect(bindRoom).toHaveBeenCalledTimes(2);
+    expect(bindRoom).toHaveBeenLastCalledWith(expect.anything(), undefined, undefined);
   } finally { await room.dispose(); }
 });
 
 it("uses the same WorldAccess for a paired Room and the owner's real adapter", async () => {
   using root = mkdtempDisposableSync(join(tmpdir(), "ema-room-world-"));
-  const world = new WorldProcess(), room = new RoomProcess(world);
-  const bind = vi.spyOn(world, "bindRoom");
-  const { configPath } = ensureEmaGlobalConfig({ dataRoot: root.path });
+  let open!: RoomLaunch;
+  const release = vi.fn();
   const real = { worldId: "real", displayName: "Real", contributionId: "real", installation: "test-real",
+    options: { zone: "UTC", mode: "manual", condition: "snow", temperature: 4, humidity: 65 },
     moduleUrl: new URL("../../ema-world-real/dist/index.js", import.meta.url).href };
+  const { residence } = await import("../../ema-world-room-hd0/dist/index.js");
+  const app = await startEma({
+    dataRoot: root.path, worldEntry,
+    installWorlds: async () => ({
+      worlds: [homeWorld, entry("qqbot"), real],
+      residence: { id: homeWorld.worldId, code: residence },
+      rooms: [{ paired: true, bind(start) { open = start; return release; } }],
+    }),
+  });
+  const world = app.worldClient;
   try {
-    await world.start({ configPath, dataRoot: root.path, residence: homeWorld.worldId,
-      entries: [homeWorld, entry("qqbot"), real] }, {} as never);
+    const bind = vi.spyOn(world, "bindRoom");
     expect([...world.mounted.keys()]).toEqual(["channel", "hd0", "qqbot", "real"]);
-    const owner = await world.ownerRequest({ world: "real" }, new Request("http://localhost/configure", {
-      method: "POST", headers: {"x-ema-reality": "owner", "content-type": "application/json"},
-      body: JSON.stringify({zone: "UTC", mode: "manual", condition: "snow", temperature: 4, humidity: 65}),
-    }));
-    expect(owner.status).toBe(200);
     const {pid, parent} = await world.router.read<{pid: number; parent: number}>("/world/qqbot/status");
-    const port = { open: vi.fn(), watch: vi.fn() };
-    const visit = pairedRoom("A", {port: () => port}, {
-      request: async () => Response.json({version:1, turnId:"old", recovered:true}),
-    });
-    expect(await visit?.chat?.("", undefined, "old", true)).toMatchObject({turnId:"old", recovered:true});
-    await room.start(roomPlan(root.path), 0);
+    await open(roomPlan(root.path), 0);
     expect(bind).toHaveBeenCalledTimes(1);
     const [[child]] = bind.mock.calls;
     expect(new Set([pid, parent, child.pid]).size).toBe(3);
@@ -329,14 +340,17 @@ it("uses the same WorldAccess for a paired Room and the owner's real adapter", a
       data: {weather: {condition: "snow", source: "manual"}}}});
     await world.access.decide(rules[0].id, "revoke");
     expect(await probe()).toEqual({parent, frame: {connected: true, permissions: {weather: "revoked"}, data: {}}});
-    child.removeAllListeners("disconnect"); // Windows may report only exit.
-    await room.dispose();
+    const closed = once(child, "exit");
+    child.disconnect();
+    await closed;
     expect(() => process.kill(child.pid!, 0)).toThrow();
     expect(await world.access.list()).toEqual([]);
     expect(await world.router.read("/world/qqbot/status")).toMatchObject({pid, parent});
-    await world.dispose();
+    await app.stop();
     expect(() => process.kill(pid, 0)).toThrow();
-  } finally { await Promise.all([room.dispose(), world.dispose()]); }
+    await expect(open(roomPlan(root.path), 0)).rejects.toThrow("room start");
+  } finally { await app.stop(); }
+  expect(release).toHaveBeenCalledOnce();
 });
 
 it("keeps independent clocks and returns one HD0 completion without a Room or actor tick", async () => {
@@ -347,7 +361,7 @@ it("keeps independent clocks and returns one HD0 completion without a Room or ac
   const frames: object[] = [], offline = vi.fn();
   const home = join(root.path, "A");
   try {
-    await world.start({ configPath, dataRoot:root.path, residence: homeWorld.worldId, entries: [homeWorld] }, {} as never);
+    await world.start({ entry: worldEntry, configPath, dataRoot:root.path, residence: homeWorld.worldId, entries: [homeWorld] }, {} as never);
     const a = await world.openScene(home, undefined, f => frames.push(f), offline);
     await expect(world.openScene(home,undefined,()=>{},offline)).rejects.toThrow("busy");
     const b = await world.openScene(join(root.path, "B"), undefined, f => frames.push(f), offline);

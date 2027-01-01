@@ -1,16 +1,11 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   DEFAULT_MINIMAX_TTS_MODEL,
-  EmaSenseRegistry,
   MiniMaxTtsSynthesizer,
   decodeSilkToPcm,
   encodePcmToSilk,
   getSilkDurationMs,
   isSilkBuffer,
-  resolveMiniMaxTtsApiKey,
   sanitizeTextForMiniMaxTts,
 } from "../src/senses/index.js";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
@@ -25,20 +20,6 @@ function generateTestPcm24k(durationSec = 0.5, freqHz = 440): Uint8Array {
   }
   return new Uint8Array(buf);
 }
-
-const tempDirs: string[] = [];
-function makeTmpDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-senses-test-"));
-  tempDirs.push(dir);
-  return dir;
-}
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop()!;
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
 
 describe("MiniMax TTS sanitizer (fail-closed)", () => {
   it("strips closed <OS>, stage-direction brackets, and markdown while keeping official MiniMax vocal tags", () => {
@@ -153,12 +134,9 @@ describe("MiniMaxTtsSynthesizer security, bounds, and config hygiene", () => {
       fetchImpl: fakeFetch,
     });
 
-    const registry = new EmaSenseRegistry();
-    registry.setTts(synth);
-    const pub = registry.getPublicStatus();
-    expect(pub.state).toBe("ready");
-    expect(pub.tts?.configured).toBe(true);
-    expect(pub.tts?.voiceId).toBe("bela_dreamin_v1");
+    const pub = synth.getPublicStatus();
+    expect(pub.configured).toBe(true);
+    expect(pub.voiceId).toBe("bela_dreamin_v1");
     expect(JSON.stringify(pub)).not.toContain("sk-super-secret-minimax-token");
 
     const res = await synth.synthesize({
@@ -240,21 +218,6 @@ describe("MiniMaxTtsSynthesizer security, bounds, and config hygiene", () => {
 
     const synth = new MiniMaxTtsSynthesizer({ config: baseCfg, fetchImpl: hugeStreamFetch });
     await expect(synth.synthesize({ text: "测试超长响应流" })).rejects.toThrow(/byte limit/i);
-  });
-
-  it("reads MINIMAX_API_KEY / MINIMAX_PLAN_KEY from .env apiKeyFile", () => {
-    const dir = makeTmpDir();
-    const envFile = path.join(dir, ".minimax.env");
-    fs.writeFileSync(
-      envFile,
-      "# comment\nMINIMAX_PLAN_KEY='plan-key-123'\nMINIMAX_API_KEY=\"api-key-456\"\n",
-      "utf8",
-    );
-    expect(resolveMiniMaxTtsApiKey({ apiKeyFile: envFile })).toBe("api-key-456");
-
-    const planOnly = path.join(dir, ".plan.env");
-    fs.writeFileSync(planOnly, "MINIMAX_PLAN_KEY=plan-only-789\n", "utf8");
-    expect(resolveMiniMaxTtsApiKey({ apiKeyFile: planOnly })).toBe("plan-only-789");
   });
 
   it("SimpleEmaRouter enforces 8 MiB streaming body cap with HTTP 413 before JSON.parse", async () => {

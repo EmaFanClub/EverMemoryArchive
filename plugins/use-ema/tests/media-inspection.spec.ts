@@ -6,8 +6,7 @@ import { DEFAULT_BUDGET_POLICY } from "@prism-shadow/ema-budget/pricing-policy.j
 import { EmaBudgetLedger } from "@prism-shadow/ema-budget";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { BilibiliWorld } from "../../ema-world-bilibili/src/world.js";
-import { ActorActions } from "../src/services/actor-actions.js";
-import { mediaWorlds } from "../src/services/media-worlds.js";
+import { media } from "../../ema-world-bilibili/src/media.js";
 
 // Only run the page's metadata projection, never navigation or a browser.
 vi.mock("../../ema-world-bilibili/src/cdp-browser.js", () => ({
@@ -38,22 +37,19 @@ it.each([
     querySelectorAll: () => [{querySelector: (s: string) => s.includes(".reply-content") && {textContent: comment}}],
   });
   using dir = mkdtempDisposableSync(join(tmpdir(), "ema-inspect-"));
-  const router = new SimpleEmaRouter(), ledger = new EmaBudgetLedger(":memory:");
+  const router = new SimpleEmaRouter(), ledger = new EmaBudgetLedger(join(dir.path, "budget.sqlite"));
   const world = new BilibiliWorld({
     passive: true, rooms: [], cookies: {}, userDataDir: join(dir.path, "profile"), dbPath: ":memory:",
   });
   const policy = { ...DEFAULT_BUDGET_POLICY, mode: "text_only" as const, leisureDailyCapUsd: 1 };
-  world.attachBudgetRuntime({getLedger: actor => actor === "demo" ? ledger : null, getPolicy: () => policy});
+  world.attachBudgetRuntime({openLedger: actor => actor === "demo" ? new EmaBudgetLedger(ledger.dbPath) : null, getPolicy: () => policy});
   const handle = world.start({router});
   try {
     const url = "https://www.bilibili.com/video/BV1XL1AzZERs";
-    const actions = new ActorActions();
-    actions.mounted = id => id === "bilibili";
-    actions.requestWorld = (path, init) => router.read(path, init);
-    const { bilibili } = mediaWorlds("demo", actions, { batch: [{
-      world: "qqbot", id: "one", partId: "demo", timestamp: 1, sender: {id: "sender", name: "示例"},
-      content: url,
-    }] }, { online: true });
+    const bilibili = media([url], (action, target) => router.read("/world/bilibili/actions/" + action, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: target, forActor: "demo" }),
+    }));
     const run = (action: string) => bilibili!(action, { url }, () => {});
     const text = {modality: "metadata_only", comments: comment ? [comment] : [], ...(desc && {desc})};
     expect(await run("inspect")).toMatchObject(readable

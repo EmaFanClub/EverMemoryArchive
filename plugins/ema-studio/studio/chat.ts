@@ -5,12 +5,9 @@ import {
   type RemotePartner,
   chatDesk,
   currentDesk,
-  apiUrl,
   buttonById,
   editing,
-  inputById,
   inspecting,
-  selectById,
   showError,
   state,
   toErrorMessage,
@@ -19,7 +16,7 @@ import {
 
 import { refreshCurrentSpending } from "./budget.js";
 import { editFetch } from "./changes.js";
-import { editFields, editScope, finishEdit } from "./panels.js";
+import { editScope, finishEdit } from "./panels.js";
 import {
   beginStudioReply,
   connectStage,
@@ -124,8 +121,8 @@ export async function loadChatSession(target = currentDesk()): Promise<void> {
   const { signal } = chatRead;
   let repeat = true;
   try {
-    const res = await fetch(target.chatUrl + "?id=" + encodeURIComponent(target.id), {
-      signal, cache: "no-store", redirect: "error", headers: chatTag ? { "If-None-Match": chatTag } : {},
+    const res = await fetch(target.chatUrl, {
+      signal, mode: "same-origin", cache: "no-store", redirect: "error", headers: chatTag ? { "If-None-Match": chatTag } : {},
     });
     if (res.status === 304) return;
     repeat = res.status >= 500;
@@ -249,7 +246,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
 
 async function submit(request: ChatRequest, retry: boolean) {
   const { target, message: text, turnId } = request;
-  const { id, project, key } = target;
+  const { project, key } = target;
   if (currentDesk()?.key !== key || pending.has(key)) return;
   stopChatRefresh();
   retryable.delete(key);
@@ -274,9 +271,8 @@ async function submit(request: ChatRequest, retry: boolean) {
   let unresolved = true, failed = false;
   try {
     const res = await fetch(target.chatUrl, {
-      method: "POST", redirect: "error",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, projectId: project, message: text, turnId }),
+      method: "POST", mode: "same-origin", redirect: "error", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: project, message: text, turnId }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -321,11 +317,7 @@ export async function resetChatSession() {
   pending.add(target.key);
   if (composer() === target.key) refreshSend(target.key);
   try {
-    const res = await editFetch(apiUrl("persona/chat"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: targetId, reset: true }),
-    });
+    const res = await editFetch(target.chatUrl, { method: "DELETE" });
     const data = await res.json();
     if (!res.ok || !data.success || !data.chat) throw new Error(data.error || "未取得重置结果。");
     retryable.delete(target.key);
@@ -345,47 +337,4 @@ export async function resetChatSession() {
     if (composer() === target.key) refreshSend(target.key);
     readLater(target);
   }
-}
-
-export function renderWorkspaceBar(): void {
-  const scope = editScope();
-  if (scope?.action !== "workspace" || !scope.persona || scope.persona !== state.currentId) return;
-  const { signal, persona: targetId } = scope;
-  const mode = selectById("workspace-mode-select");
-  const path = inputById("workspace-path-input");
-  const save = buttonById("btn-save-workspace");
-  if (!editing("workspace-editor") || !mode || !path || !save) return;
-  const persona = state.persona?.id === targetId ? state.persona : null;
-  const draft = editFields();
-  mode.value = (draft.mode ?? persona?.workspace?.mode) === "repo" ? "repo" : "gallery";
-  path.value = typeof draft.path === "string" ? draft.path : persona?.workspace?.path || "";
-  mode.disabled = path.disabled = save.disabled = !persona;
-  if (!persona) return;
-
-  const current = () => !signal.aborted && state.currentId === targetId && state.persona?.id === targetId;
-  save.addEventListener("click", async () => {
-    if (!current() || save.disabled) return;
-    mode.disabled = path.disabled = save.disabled = true;
-    try {
-      const res = await editFetch(apiUrl("persona/memory"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: targetId,
-          action: "workspace",
-          workspaceMode: mode.value,
-          workspacePath: path.value.trim(),
-        }),
-      });
-      const data = await res.json();
-      if (!current() || !state.persona) return;
-      if (!res.ok || !data.success || !data.workspace) throw new Error(data.error || "工作区保存失败");
-      state.persona.workspace = data.workspace;
-      finishEdit(signal);
-    } catch (err) {
-      if (current()) showError(toErrorMessage(err));
-    } finally {
-      if (!signal.aborted) mode.disabled = path.disabled = save.disabled = false;
-    }
-  }, { signal });
 }

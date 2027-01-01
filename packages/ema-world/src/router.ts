@@ -119,6 +119,7 @@ export class SimpleEmaRouter implements EmaRouter {
       const app = new Hono();
 
       app.onError((err, c) => {
+        if (err instanceof PayloadTooLargeError) return c.json({ error: "Payload too large." }, 413);
         return c.text(err.message || "Internal Server Error", 500);
       });
 
@@ -127,38 +128,17 @@ export class SimpleEmaRouter implements EmaRouter {
           const url = new URL(c.req.url);
           let body: unknown;
           let rawBody: string | undefined;
-          let rawBodyBytes: Uint8Array | undefined;
-          if (
-            c.req.method === "POST" ||
-            c.req.method === "PUT" ||
-            c.req.method === "PATCH" ||
-            c.req.method === "DELETE"
-          ) {
+          const bytes = c.req.method === "GET" || c.req.method === "HEAD"
+            ? undefined : await readRequestBytesBounded(c.req.raw);
+          const rawBodyBytes = ["POST", "PUT", "PATCH", "DELETE"].includes(c.req.method) ? bytes : undefined;
+          if (rawBodyBytes?.byteLength) {
             const contentType = c.req.header("content-type") || "";
-            try {
-              rawBodyBytes = await readRequestBytesBounded(c.req.raw, EMA_ROUTER_MAX_BODY_BYTES);
-            } catch (err) {
-              if (err instanceof PayloadTooLargeError) {
-                return c.json({ error: "Payload too large." }, 413);
-              }
-              throw err;
-            }
-            if (rawBodyBytes.byteLength > 0) {
-              rawBody = Buffer.from(
-                rawBodyBytes.buffer,
-                rawBodyBytes.byteOffset,
-                rawBodyBytes.byteLength,
-              ).toString("utf8");
-              if (contentType.includes("application/json")) {
-                try {
-                  body = JSON.parse(rawBody);
-                } catch {
-                  body = undefined;
-                }
-              } else {
-                body = rawBody;
-              }
-            }
+            const { buffer, byteOffset, byteLength } = rawBodyBytes;
+            rawBody = Buffer.from(buffer, byteOffset, byteLength).toString("utf8");
+            if (contentType.includes("application/json")) {
+              try { body = JSON.parse(rawBody); }
+              catch { /* Invalid JSON still carries the exact bytes for signature checks. */ }
+            } else body = rawBody;
           }
 
           const ctx: EmaRouteContext = {

@@ -65,19 +65,16 @@ export function StudioMenu({ mode, actions }: { mode: "modify" | "view"; actions
         <MenuLabel>工坊 · 直接改，不用问 Ema</MenuLabel>
         {item("create", "创建伙伴", ICONS.userPlus, "studio")}
         {item("import", "从备份导入", ICONS.archiveRestore, "studio")}
-        {item("voice", "设置语音", ICONS.speaker, "studio")}
         {context?.example && item("example", "试试这句话", ICONS.pencil, "studio")}
         {people.length > 0 && <>
           <MenuLabel><span className="block truncate">{single ? "伙伴 · " + single.label : "伙伴"}</span></MenuLabel>
           {item("persona", "资料与称呼", ICONS.user)}
           {item("tone", "调整音色", ICONS.microphone)}
           {item("activity", "自主活动", ICONS.sunrise)}
-          {item("origin", "出场设定", ICONS.bookOpen)}
-          {item("memory", "记忆与待办", ICONS.brain)}
+          {item("memory", "记忆与笔记", ICONS.brain)}
           <MenuLabel>连接与使用</MenuLabel>
           {item("world", "世界连接", ICONS.plug)}
           {item("budget", "预算与模型", ICONS.gauge)}
-          {item("workspace", "工作区", ICONS.folderOpen)}
           {!current && item("model", "对话模型", ICONS.chip)}
           {current && <>
             <MenuLabel>当前对话</MenuLabel>

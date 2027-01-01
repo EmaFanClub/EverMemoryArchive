@@ -11,12 +11,12 @@
 // B = selector started after submit, F = before it. UTF-8 payloads and local time to submit,
 // not token billing, model latency or answer accuracy. The 14 EA1 inputs are reused, not its oracle.
 // EMA_BENCH_ROUNDS=3 measured passes after one warm-up. EMA_BENCH_DETAIL=1 adds
-// rawMs[pass][case][cold,warm] in cases order. Time runForeground through beforeSubmit;
+// rawMs[pass][case][cold,warm] in cases order. Time the foreground through beforeSubmit;
 // exclude project setup, transcript seeding, model response, commit and background work.
-import { registerHooks } from "node:module";
+import { createRequire, registerHooks } from "node:module";
 import ts from "typescript";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { join } from "node:path";
 import fs from "node:fs";
 import { cpus,tmpdir } from "node:os";
@@ -28,11 +28,12 @@ const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const git=(...argv)=>execFileSync("git",argv,{cwd:fileURLToPath(root),encoding:"utf8",windowsHide:true,env:{...process.env,GIT_NO_LAZY_FETCH:"1"}});
 const rev=process.env.EMA_BENCH_REV;
 if(rev)assert.match(rev,/^[0-9a-f]{8,40}$/i);
-const packages=["plugins/ema-world-room-hd0/","plugins/use-ema/"];
-if(rev)packages.push("packages/");
+const packages=rev?["plugins/ema-world-room-hd0/","plugins/use-ema/","packages/"]:["plugins/ema-world-room-hd0/"];
 // Only a historical Git blob may use the pre-split layout. The loader always
 // runs in the current workspace, next to the current plugin dependencies.
 const priorLayout=rev && !git("ls-tree","-d","--name-only",rev,"plugins/use-ema").trim();
+// Before Transcript owned appends, the selected runner took a writer, not rows.
+const priorTranscript=rev && !git("ls-tree","-d","--name-only",rev,"packages/ema-transcript").trim();
 // The old source tree exists only in Git. Resolve its external imports from
 // the workspace packages that still declare them, not a stale node_modules.
 const legacyDeps=new Map();
@@ -52,9 +53,11 @@ const isPackage=url=>packages.some(pkg=>url?.startsWith(root+pkg));
 registerHooks({
  resolve(spec,ctx,next){
   const importer=ctx.parentURL??"";
-  if(importer.endsWith("/memory-reader.ts")){
+  // An absolute service entry can also have disappeared from the worktree.
+  if(rev && isPackage(spec))return {url:spec,shortCircuit:true};
+  if(importer.endsWith("/memory-reader.ts")||/\/ema-actor\/(src\/memory\.ts|dist\/memory\.js)$/.test(importer)){
    if(spec==="@prismshadow/penguin-core")return next(data("export const mapThinkingLevel=String,streamProjectModel=(...a)=>globalThis.__emaBenchRead(...a)"));
-   if(spec==="./budget-ledger.js")return next(data("export const pricedModel=()=>({model:{provider:'local',model_id:'mock'}}),recordSessionBudgetSpend=()=>{}"));
+   if(spec==="@prism-shadow/ema-penguin/meter.js"||spec.endsWith("/budget-ledger.js"))return next(data("export const pricedModel=()=>({model:{provider:'local',model_id:'mock'}}),recordSessionBudgetSpend=()=>{}"));
   }
   if(priorLayout && spec==="@prism-shadow/EverMemoryArchive")
     return {url:root+"packages/ema/src/index.ts",shortCircuit:true};
@@ -90,13 +93,23 @@ registerHooks({
    return {format:"module",source:url.endsWith(".ts")?ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,experimentalDecorators:true}}).outputText:source,shortCircuit:true}
  }
 });
-const dir="plugins/use-ema/src/services/";
+const actor=spec=>import(rev ? spec : pathToFileURL(createRequire(root+"packages/ema/package.json").resolve(spec)).href);
+// Only selected Git trees predate the Actor's own connection and memory.
+const had=path=>rev&&git("ls-tree","--name-only",rev,gitPath(path)).trim();
+const app="packages/ema/src/actors/";
+const dir=rev&&!had("packages/ema-actor/src/connection.ts")&&(had(app+"actor-context.ts")?app:"plugins/use-ema/src/services/");
 const service=k=>import(root+dir+k+".ts");
-const {runForeground}=await service("actor-runner");
-const {memoryReader,MemoryReaders}=await service("memory-reader");
-const factory=rev ? git("ls-tree","--name-only",rev,gitPath(dir+"session-memory.ts")).trim() : fs.existsSync(new URL(dir+"session-memory.ts",root));
-const engine=factory && await service("session-memory");
-const {chatStore}=await service("chat-session");
+// Only a selected historical runner may expose a caller-owned commit.
+const priorRunner=dir && had(dir+"actor-runner.ts");
+const runner=dir?await service(priorRunner?"actor-runner":"actor-context"):await actor("@prism-shadow/ema-actor/connection.js");
+const {runForeground,actorConnection}=runner;
+const priorFrame=rev && runner.assembleBoundTurn;
+const api=priorRunner ? {} : await actor("@prism-shadow/ema-actor");
+const priorSession=rev && !api.receiveWorld && api.runActorSession;
+const {observeWorld}=priorRunner || priorSession ? {} : await actor("@prism-shadow/ema-actor/observation.js");
+const engine=dir ? had(dir+"session-memory.ts") && await service("session-memory") : await actor("@prism-shadow/ema-actor/memory.js");
+const {memoryReader,MemoryReaders}=rev && !engine ? await service("memory-reader") : {};
+const {chatStore}=dir ? await service("chat-session") : await actor("@prism-shadow/ema-actor/chat.js");
 const cognitionFor=priorLayout && !engine && (await import("@prism-shadow/EverMemoryArchive")).cognitionFor;
 
 // Fixed lexical control: first distinctive overlap and a disjoint second source; no access to marks.
@@ -121,7 +134,7 @@ export function lexical(index,cue){
 
 const bytes=Buffer.byteLength,day=86400000;
 const tick=()=>new Promise(done=>setImmediate(done));
-export async function foreground({log,turns,identity="A".repeat(985)},{read=lexical,nop=false,post=false,standard=false,local=false}={}){
+export async function foreground({log,turns,identity="A".repeat(985)},{read=lexical,nop=false,standard=false,local=false}={}){
  const safeId=log.personaId,projectId="default_project";
  assert.match(safeId,/^[a-zA-Z][a-zA-Z0-9_-]+$/);
  const home=fs.realpathSync(fs.mkdtempSync(join(tmpdir(),"ema-first-"))),directory=join(home,safeId);
@@ -162,28 +175,46 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
     }catch(e){fail=e;throw e}
    };
    const client={async runInPersistentSession(p,o){
-    const sessionId=o.sessionId??"bench",prompt=typeof p==="function"?await p(sessionId):o.sessionId?o.resumedPrompt??p:p;
+    const sessionId=o.sessionId??"bench";
+    const prompt=typeof p==="function"?await p(sessionId):priorRunner&&o.sessionId?o.resumedPrompt??p:p;
     o.beforeSubmit(sessionId);assert.ok(!sent);
     sent={prompt,resumed:!!o.sessionId,ms:performance.now()-started,calls};
     o.onSubmitted();
     return {sessionId,toolCallsCount:0,metrics:{}}
    }};
-   const ctx={safeId,directory,identity,projectId,chat,memory,connection,readMemory,installation:()=>({root:home,binding,source,memory,connection}),transport:{kind:"penguin",client}};
-   const view={audience,prompt:t.prompt??text,...(scene!==undefined?{scene:{offers:[],association:scene}}:{batch:[input]})};
-   if(scene && t.associationUntil!==undefined)view.scene.associationUntil=t.associationUntil;
-   if(post){
-    Object.assign(ctx,{mcpUrl:"local",actions:{open(){}}});
-    if(world==="webui"||world==="hd0")view.local=world==="webui"?"chat":"presence";
-    else view.reply=()=>{throw Error("no delivery")};
+   const ctx={safeId,directory,identity,projectId,chat,store,memory,connection,readMemory,installation:()=>({binding,source,memory,connection}),transport:{kind:"penguin",client}};
+   const connect=view=>dir&&dir!==app ? actorConnection(ctx,view,store) : actorConnection(ctx,view);
+   const batch=[input];
+   let turn;
+   if(priorRunner || priorSession){
+    // Only historical revisions accepted caller-built prompts and rows.
+    const view={audience,prompt:t.prompt??text,...(scene!==undefined?{scene:{offers:[],association:scene}}:{batch})};
+    if(scene && t.associationUntil!==undefined)view.scene.associationUntil=t.associationUntil;
+    const lines=[];
+    if(scene===undefined){
+     const at=new Date(now).toISOString();
+     lines.push({id,...audience,text,at,senderId,senderName,role:"user",speaker:"player"});
+     if(t.answer!==undefined||["webui","hd0","studio"].includes(world))lines.push({id:"actor-"+i,...audience,at,role:"companion",speaker:safeId,text:t.answer??""});
+    }
+    started=performance.now();
+    turn=priorRunner
+      ? await runForeground(ctx,view,{onSubmitted(){}},store)
+      : await priorSession(chat,connect({...view,onSubmitted(){},finish:()=>lines}));
+    chat=priorRunner ? turn.commit(priorTranscript?saved=>{saved.messages.push(...lines)}:lines) : turn.saved;
+   }else if(scene!==undefined){
+    const observation={event:"clock",facts:text,association:scene};
+    started=performance.now();
+    const view={scene:observation};
+    if(priorFrame)view.frame=priorFrame(binding,observation.event,now,{...ctx.installation(),root:home,log:chat});
+    turn=await observeWorld(chat,connect(view),observation);
+    chat=store.read();
+   }else{
+    started=performance.now();
+    const view={audience,batch},incoming={world,channel,batch,options:{},confirmed:[]};
+    (priorFrame?incoming:view).nowMs=now;
+    turn=await api.receiveWorld(chat,connect(view),incoming);
+    chat=turn.saved;
    }
-   started=performance.now();
-   const turn=await runForeground(ctx,view,{onSubmitted(){}},store);
-   chat=turn.commit(saved=>{
-    if(scene!==undefined)return;
-    const at=new Date(now).toISOString();
-    saved.messages.push({id,...audience,text,at,senderId,senderName,role:"user",speaker:"player"});
-    if(t.answer!==undefined||["webui","hd0","studio"].includes(world))saved.messages.push({id:"actor-"+i,...audience,at,role:"companion",speaker:safeId,text:t.answer??""});
-   });
    await tick();
    if(fail)throw fail;
    out.push({...sent,included:turn.included,bytes:bytes(sent.prompt),recalled:chat.actorSession?.recalled??[]});

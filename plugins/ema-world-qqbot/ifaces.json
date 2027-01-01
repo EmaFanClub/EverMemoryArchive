@@ -1,12 +1,39 @@
 {
- "hash": "a478c7249475cf0b588429f9329e9fc1312858ea1dd8c1924f4937b60d71c863",
- "ifaces": {},
- "types": {},
+ "hash": "592037e3dba902b77271b5d812dba2fc44cdc33fe8afe5bd2e315620f34a3fa3",
+ "ifaces": {
+  "@penguinharness/ema-world-qqbot#PenguinPluginConfig": {
+   "name": "PenguinPluginConfig",
+   "methods": {
+    "get": {
+     "params": [
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "data": {
+       "$ref": "typescript#Record<string,unknown>"
+      }
+     }
+    }
+   },
+   "slots": {}
+  }
+ },
+ "types": {
+  "typescript#Record<string,unknown>": {
+   "[string]": "unknown"
+  }
+ },
  "modules": {
   "EmaWorldQQBotPlugin": {
    "name": "EmaWorldQQBotPlugin",
    "kind": "module",
-   "requires": {},
+   "requires": {
+    "pluginConfig": {
+     "iface": "@penguinharness/ema-world-qqbot#PenguinPluginConfig"
+    }
+   },
    "provides": {},
    "contributes": {
     "PluginLibraryModule.cards": [
@@ -19,6 +46,62 @@
       "shortDescriptionZh": "官方 QQ 机器人世界插件（WebSocket / Webhook）。",
       "category": "learning-life",
       "preinstall": false
+     }
+    ],
+    "PluginConfigProvider.groups": [
+     {
+      "id": "ema-world-qqbot",
+      "title": "EMA · QQ Bot",
+      "titleZh": "EMA · 官方 QQ 机器人",
+      "properties": {
+       "appId": {
+        "type": "string",
+        "title": "AppID",
+        "description": "Reload the plugin after editing this connection.",
+        "descriptionZh": "修改连接后请重载插件。默认项目的伙伴与群聊绑定不会随账号迁移。"
+       },
+       "appSecret": {
+        "type": "secret",
+        "title": "AppSecret"
+       },
+       "transport": {
+        "type": "enum",
+        "title": "Connection",
+        "titleZh": "连接模式",
+        "default": "websocket",
+        "options": [
+         {
+          "value": "websocket",
+          "title": "WebSocket"
+         },
+         {
+          "value": "webhook",
+          "title": "Webhook"
+         },
+         {
+          "value": "passive",
+          "title": "Passive",
+          "titleZh": "不接收主动推送"
+         }
+        ]
+       },
+       "sandbox": {
+        "type": "boolean",
+        "title": "Sandbox",
+        "titleZh": "沙箱环境",
+        "default": false
+       },
+       "observerWsUrl": {
+        "type": "string",
+        "title": "OneBot WebSocket URL",
+        "titleZh": "OneBot 观察端 WebSocket 地址"
+       },
+       "observerToken": {
+        "type": "secret",
+        "title": "Observer token",
+        "titleZh": "观察端密钥"
+       }
+      }
      }
     ],
     "UseEmaPlugin.worlds": [
@@ -36,37 +119,7 @@
        "recall": true,
        "websocket": true,
        "webhook": true
-      },
-      "configFields": [
-       {
-        "key": "appId",
-        "label": "AppID",
-        "type": "text",
-        "placeholder": "102000000",
-        "required": true
-       },
-       {
-        "key": "appSecret",
-        "label": "AppSecret",
-        "type": "secret",
-        "required": true
-       },
-       {
-        "key": "transport",
-        "label": "连接模式",
-        "type": "select",
-        "options": [
-         "websocket",
-         "webhook",
-         "passive"
-        ]
-       },
-       {
-        "key": "sandbox",
-        "label": "沙箱环境",
-        "type": "boolean"
-       }
-      ]
+      }
      }
     ]
    },

@@ -1,4 +1,4 @@
-import { actor, desk } from "./coordinates.mjs";
+import { createBody, desk } from "./coordinates.mjs";
 
 type Mode = "game" | "notice" | "wait" | "rise" | "approach" | "talk" | "return" | "sit";
 type Motion = {
@@ -13,8 +13,8 @@ export function initial() {
     game: 0,
     cue: "stay",
     cued: -10,
-    p: actor(3.47, 3.17, 0.27),
-    a: actor(desk.x, desk.z, 0),
+    p: createBody(3.47, 3.17, 0.27),
+    a: createBody(desk.x, desk.z, 0),
     speaking: false,
     thinking: false,
     called: 0,

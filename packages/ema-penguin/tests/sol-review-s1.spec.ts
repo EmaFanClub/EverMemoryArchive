@@ -33,28 +33,7 @@ describe("Sol-Review Wave S1 Security Regressions", () => {
       stringifyToml({
         app_data_dir: appDataDir,
         personas_dir: path.join(tmpDir, "personas"),
-        world: {
-          host: "127.0.0.1",
-          port: 17497,
-          url: "http://127.0.0.1:17497",
-          data_dir: worldsDir,
-          web: { db_path: path.join(worldsDir, "web.sqlite"), initial_sessions: ["default"] },
-          qq: {
-            db_path: path.join(worldsDir, "qq.sqlite"),
-            self_id: "1",
-            gateway_url: "http://localhost:13000",
-            groups: [],
-            private_users: [],
-          },
-          bilibili: {
-            db_path: path.join(worldsDir, "bili.sqlite"),
-            rooms: [],
-            video_targets: [],
-            dm_targets: [],
-          },
-          channel: { db_path: path.join(worldsDir, "ch.sqlite"), channels: ["default"] },
-          qqbot: { app_id: "1001", app_secret: "SUPER_SECRET_APP_KEY", observer_token: "OBS_SECRET" },
-        },
+        world: { data_dir: worldsDir },
         sandbox: {
           owner: "rei",
           allowed_bins: ["sh", "bash", "node"],
@@ -66,7 +45,7 @@ describe("Sol-Review Wave S1 Security Regressions", () => {
 
     fs.writeFileSync(
       path.join(agentStateDir, "config.toml"),
-      `[agent]\nid = "sakana_kawaii"\nname = "Sakana"\nowner = "rei"\n[world]\nurl = "http://127.0.0.1:17497"\n[world.web]\nchannel_id = "web:chatroom:default"\n[sandbox]\nowner_approved_bins = []\n`,
+      `[agent]\nid = "sakana_kawaii"\nname = "Sakana"\nowner = "rei"\n[sandbox]\nowner_approved_bins = []\n`,
       "utf8",
     );
   });

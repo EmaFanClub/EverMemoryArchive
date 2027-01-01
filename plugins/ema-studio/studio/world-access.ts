@@ -40,21 +40,17 @@ export function stopAccess() {
   if (block) { block.hidden = true; block.replaceChildren(); }
 }
 
-async function call(body?: unknown): Promise<Row[]> {
-  const response = await fetch(apiUrl("access/worlds"), {
-    method: body ? "POST" : "GET",
+type Decision = { state: "granted"; duration: number | "always" } | { state: "denied" | "revoked" };
+async function call(id?: string, decision?: Decision | null) {
+  const response = await fetch(apiUrl(id ? `access/worlds/${encodeURIComponent(id)}` : "access/worlds"), {
+    method: decision === null ? "DELETE" : decision ? "PUT" : "GET",
     credentials: "same-origin",
     cache: "no-store",
-    headers: {
-      "x-ema-workbench": "world-access",
-      ...(body ? { "Content-Type": "application/json" } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
+    headers: { "x-ema-workbench": "world-access", ...(decision && { "Content-Type": "application/json" }) },
+    body: decision ? JSON.stringify(decision) : undefined,
   });
-  const json = await response.json();
-  if (!response.ok || !Array.isArray(json.requests))
-    throw Error(json.error || "无法读取世界权限。");
-  return json.requests;
+  if (!response.ok) throw Error((await response.json()).error || "无法读取世界权限。");
+  return response;
 }
 function entry(row: Row) {
   const box = make("article"),
@@ -72,7 +68,7 @@ function entry(row: Row) {
     make("p", row.purpose),
     make("small", label + "  /  " + row.scope),
   );
-  const act = (name: string, action: string, duration?: number | "always") => {
+  const act = (name: string, decision: Decision | null) => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "btn btn-secondary btn-sm";
@@ -84,14 +80,13 @@ function entry(row: Row) {
       window.clearTimeout(timer);
       b.disabled = true;
       try {
-        const rows = await call({ id: row.id, action, duration });
-        if (id === epoch && editing("step-world")) render(rows);
+        await call(row.id, decision);
       } catch (e) {
         if (id === epoch && editing("step-world")) showError(e instanceof Error ? e.message : "操作未生效");
       } finally {
         if (id === epoch) {
-          busy = false;
-          b.disabled = false;
+          // Retire stale controls before fetching the authoritative list.
+          stopAccess();
           void refreshAccess();
         }
       }
@@ -100,16 +95,16 @@ function entry(row: Row) {
   };
   if (row.state === "pending") {
     if (row.available) {
-      act("15 分钟", "allow", 900);
-      act("1 小时", "allow", 3600);
-      act("本次运行", "allow", 0);
-      if (row.canPersist) act("始终允许", "allow", "always");
+      act("15 分钟", { state: "granted", duration: 900 });
+      act("1 小时", { state: "granted", duration: 3600 });
+      act("本次运行", { state: "granted", duration: 0 });
+      if (row.canPersist) act("始终允许", { state: "granted", duration: "always" });
     } else info.append(make("p", "请先到提供方配置数据来源。"));
-    act("拒绝", "deny");
+    act("拒绝", { state: "denied" });
   } else if (row.state === "granted") {
-    if (row.canPersist && !row.persistent) act("改为始终允许", "allow", "always");
-    act("撤销", "revoke");
-  } else act("允许重新申请", "reset");
+    if (row.canPersist && !row.persistent) act("改为始终允许", { state: "granted", duration: "always" });
+    act("撤销", { state: "revoked" });
+  } else act("允许重新申请", null);
   box.append(info, buttons);
   return box;
 }
@@ -145,7 +140,9 @@ export async function refreshAccess() {
   if (timer) clearTimeout(timer);
   const id = ++epoch;
   try {
-    const rows = await call();
+    const response = await call();
+    const rows = (await response.json()).requests;
+    if (!Array.isArray(rows)) throw Error();
     if (id === epoch && editing("step-world")) render(rows);
   } catch {
     if (id === epoch && editing("step-world")) {

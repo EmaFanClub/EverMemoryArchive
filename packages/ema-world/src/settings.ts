@@ -1,6 +1,6 @@
 import path from "node:path";
 import {
-  type ConfigSource, type RouteKey, parseStringRecord, requireNonEmptyString, requireStringArray, resolveConfigRelativePath,
+  type ConfigSource, type RouteKey, parseStringRecord, requireNonEmptyString, resolveConfigRelativePath,
 } from "@prism-shadow/ema-core/config.js";
 
 const privateRoutes = { studio:"studio:chat", webui:"webui:chat", hd0:"hd0:room" } as const;
@@ -16,11 +16,20 @@ export function privateOrigin(world: unknown, channel: unknown): Origin | undefi
   return isPrivateWorld(world) && privateRoutes[world] === channel ? world : undefined;
 }
 
+/** A pin names only its exact route. Other audiences need a qualified channel. */
+export function audienceScope(world: string, channel: string, pin?: RouteKey): string | undefined {
+  if (!world || !channel) return;
+  if (isPrivateWorld(world)) return privateOrigin(world, channel) ? privateRoutes.studio : undefined;
+  if (pin?.world === world && pin.channelId === channel)
+    return pin.scope && pin.scope !== privateRoutes.studio ? pin.scope : undefined;
+  return channel.startsWith(world + ":") && channel !== pin?.scope ? channel : undefined;
+}
+
 /** The World snapshot and its source for diagnostics, independent of the host. */
 export interface WorldSettings extends ConfigSource {
   world: {
     dataDir: string;
-    /** TOML snapshot. Installed Worlds own validation and defaults for their own table. */
+    /** Per-World project policies, not connection credentials. */
     sections?: Readonly<Record<string, unknown>>;
     /** Resolved `db_path` overrides for any horizontally contributed `[world.<id>]` tables. */
     customDbPaths?: Record<string, string>;
@@ -29,15 +38,11 @@ export interface WorldSettings extends ConfigSource {
   };
 }
 
-export function splitList(val: unknown): string[] {
-  if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
-  if (typeof val === "string") {
-    return val
-      .split(/[,，\n\s]+/)
-      .map((x) => x.trim())
-      .filter(Boolean);
-  }
-  return [];
+// Contact-specific routing precedes the project default; callers can verify both.
+export function worldBindingCandidates(cfg: WorldSettings, id: string, override?: string) {
+  const bindings = cfg.world.bindings;
+  const bound = bindings && Object.hasOwn(bindings, id) ? bindings[id] : undefined;
+  return [override, bound].filter((value): value is string => typeof value === "string" && !!value.trim());
 }
 
 /** Inspect only the selected World's settings, from the same bytes as its bindings. */
@@ -50,22 +55,16 @@ export function worldSection<C extends WorldSettings>(cfg: C, id: string): Reado
   return raw as Record<string, unknown>;
 }
 
-export function worldStringList<C extends WorldSettings>(cfg: C, id: string, field: string, defaults: string[] = []) {
-  const raw = worldSection(cfg, id)[field];
-  return raw === undefined ? defaults : requireStringArray(raw, `world.${id}.${field}`, cfg.configPath);
-}
-
 export function worldDbPath<C extends WorldSettings>(cfg: C, id: string) {
   const custom = cfg.world.customDbPaths;
   return custom && Object.hasOwn(custom, id) ? custom[id] : path.join(cfg.world.dataDir, id + "-world.sqlite");
 }
 
-/** Resolve the [world] envelope only. Each installed World interprets its table. */
 export function parseWorldSettings(raw: unknown, sourcePath: string): WorldSettings["world"] {
   if (!raw || typeof raw !== "object") {
     throw new Error(`[EMA Config Panic] Missing [world] section in ${sourcePath}`);
   }
-  const { data_dir, bindings: bound, installed_by_persona, ...sections } = raw as Record<string, unknown>;
+  const { data_dir, bindings: bound, ...sections } = raw as Record<string, unknown>;
   const dataDir = requireNonEmptyString(data_dir, "world.data_dir", sourcePath);
   const customDbPaths: Record<string, string> = Object.create(null);
   for (const [id, table] of Object.entries(sections)) {
@@ -75,16 +74,6 @@ export function parseWorldSettings(raw: unknown, sourcePath: string): WorldSetti
   }
   const bindings = parseStringRecord(bound);
   return { dataDir, sections, customDbPaths, ...(bindings ? { bindings } : {}) };
-}
-
-export function parseAgentWorlds(raw: unknown, sourcePath: string): Record<string, { channelId: string }> {
-  const worlds: Record<string, { channelId: string }> = Object.create(null);
-  for (const [id, table] of Object.entries(raw ?? {})) {
-    if (table && typeof table === "object" && "channel_id" in table) {
-      worlds[id] = { channelId: requireNonEmptyString(table.channel_id, `world.${id}.channel_id`, sourcePath) };
-    }
-  }
-  return worlds;
 }
 
 export function parseRouteKey(entry: Record<string, unknown>, personaId: string, sourcePath: string): RouteKey {

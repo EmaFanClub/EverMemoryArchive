@@ -2,10 +2,54 @@
 import ts from "typescript";
 
 const host = "plugins/use-ema/src/";
+const registry = host + "routes/index.ts";
 const terminal = "packages/ema/src/cli/";
 function walk(node, visit) {
   visit(node);
   ts.forEachChild(node, (child) => walk(child, visit));
+}
+
+// Follow the registered spreads and local policy constants without running the plugin.
+export function workbenchRoutes(ast) {
+  const routes = new Map();
+  function collect(file, symbol) {
+    const { statements } = ast(file);
+    const vars = new Map(statements.filter(ts.isVariableStatement)
+      .flatMap(s => s.declarationList.declarations.map(d => [d.name.text, d.initializer])));
+    function properties(value) {
+      if (!value) return;
+      if (ts.isIdentifier(value)) return properties(vars.get(value.text));
+      if (ts.isSatisfiesExpression(value) || ts.isAsExpression(value)) return properties(value.expression);
+      if (ts.isObjectLiteralExpression(value)) return value.properties;
+    }
+    function policy(value, result) {
+      for (const field of properties(value) ?? []) {
+        if (ts.isSpreadAssignment(field)) policy(field.expression, result);
+        else if (["access", "edit", "studioOnly"].includes(field.name.text))
+          result[field.name.text] = ts.isStringLiteral(field.initializer) ? field.initializer.text : JSON.parse(field.initializer.getText());
+      }
+      return result;
+    }
+    const table = properties(vars.get(symbol));
+    if (!table) throw Error("Check operation table: " + file);
+    for (const node of table) {
+      if (ts.isSpreadAssignment(node)) {
+        const name = node.expression.getText();
+        const source = statements.filter(ts.isImportDeclaration).find(s =>
+          s.importClause?.namedBindings?.elements?.some(e => e.name.text === name))?.moduleSpecifier.text;
+        const stem = source?.match(/^\.\/([\w-]+)\.js$/)?.[1];
+        if (!stem) throw Error("Check workbench route import: " + name);
+        collect(host + "routes/" + stem + ".ts", name);
+        continue;
+      }
+      const key = node.name.text;
+      const match = key?.match(/^([A-Z]+) (\/\S*)$/);
+      if (!match || routes.has(key)) throw Error("Invalid or duplicate workbench route: " + key);
+      routes.set(key, policy(node.initializer, { method: match[1], path: match[2], file, node }));
+    }
+  }
+  collect(registry, "routes");
+  return [...routes.values()];
 }
 
 export function endpoints(
@@ -28,20 +72,21 @@ export function endpoints(
   if (!declaration(vrc + "index.ts", "EmaWorldVrcPlugin.setup").getText().includes('"/desktop/vrc"') ||
       !declaration(vrc + "vrc-desktop.ts", "createVrcDesktop").getText().includes('req.method !== "POST"'))
     throw Error("Review VRChat desktop route");
-  const actorMcp = host + "services/actor-mcp.ts", actionsFile = host + "services/actor-actions.ts";
+  const actorMcp = "packages/ema-actor/src/mcp.ts";
   const registrations = new Map(), tools = [];
-  walk(declaration(actorMcp, "createActorMcp"), (n) => {
+  walk(declaration(actorMcp, "ActorMcp.routes"), (n) => {
     if (ts.isCallExpression(n) && n.expression.name?.text === "registerTool")
       registrations.set(n.arguments[0].text, n);
   });
-  const actorInputs = declaration(actionsFile, "ActorInputs").type.members;
+  const actionFile = "packages/ema-action/src/index.ts";
+  const actionInputs = declaration(actionFile, "ActionInputs").type.members;
   function tool(name, type, section) {
     const node = registrations.get(name);
     if (!node) throw Error("Missing EMA tool: " + name);
-    const argument = actorInputs.find((m) => m.name.text === name)?.type;
-    const shape = type === "ActorInputs" ? argument
-      : argument?.typeName?.text === type && declaration("packages/ema-action/src/index.ts", type).type;
-    if (!shape || !ts.isTypeLiteralNode(shape)) throw Error("Check ActorInputs against " + type);
+    const argument = actionInputs.find((m) => m.name.text === name)?.type;
+    const shape = type === "ActionInputs" ? argument
+      : argument?.typeName?.text === type && declaration(actionFile, type).type;
+    if (!shape || !ts.isTypeLiteralNode(shape)) throw Error("Check ActionInputs against " + type);
     const fields = shape.members.map((m) => m.name.text + (m.questionToken ? "?" : ""));
     const input = node.arguments[1].properties.find((p) => p.name?.text === "inputSchema")?.initializer;
     const schema = input?.expression?.name?.text === "refine" ? input.expression.expression : input;
@@ -54,39 +99,9 @@ export function endpoints(
       " · " + at(code(symbol), actorMcp, node);
   }
   const location = (file, node) => at(file.split("/").at(-1), file, node);
-  const studio = [];
-  const files = [
-    "module.ts",
-    "routes/archive-backup.ts",
-    "routes/backup-snapshot.ts",
-    "routes/world-budget.ts",
-  ];
-  for (const file of files.map((f) => host + f)) {
-    walk(ast(file), (n) => {
-      if (!ts.isIfStatement(n)) return;
-      const when = n.expression.getText();
-      const verbs = [...when.matchAll(/req\.method\s*===\s*"(\w+)"/g)].map((m) => m[1]);
-      if (!verbs.length) return;
-      const paths = [...when.matchAll(/routePath\s*===\s*"(\/[^"]*)"/g)].map((m) => m[1]);
-      if (when.includes("budgetApprovalMatch")) paths.push("/budget/approvals/:id");
-      for (const route of paths) studio.push([code(route), verbs.join(" / "), location(file, n)]);
-    });
-  }
-  // Delegated handlers: pin both the path and the implementation, not a guessed verb from an outer guard.
-  for (const [route, verbs, file, name] of [
-    ["/settings/voice", "GET / POST", "services/voice-setup.ts", "voiceSetup"],
-    ["/access/worlds", "GET / POST", "routes/world-access.ts", "worldAccessRoute"],
-    ["/studio/receipts", "GET / POST", "routes/studio-edits.ts", "studioReceipts"],
-    ["/persona/model", "GET / POST", "routes/studio-model.ts", "studioModel"],
-    ["/persona/tone", "GET / POST", "services/companion-settings.ts", "studioActorSetting"],
-    ["/persona/activity", "GET / POST", "services/companion-settings.ts", "studioActorSetting"],
-    ["/persona/voice", "POST", "routes.ts", "createUseEmaRoutes"],
-    ["/persona/origin-taste", "GET / POST", "services/origin-store.ts", "originRequest"],
-  ]) {
-    if (!ast(host + "routes.ts").text.includes('"' + route + '"'))
-      throw Error("Review Studio route: " + route);
-    studio.push([code(route), verbs, fileLink(code(name), host + file)]);
-  }
+  const operations = workbenchRoutes(ast);
+  const studio = operations.map(({ path, method, file, node, access, studioOnly, edit }) =>
+    [code(method + " " + path), code(access ?? "user"), studioOnly ? "—" : "可用", edit ? "支持" : "—", location(file, node)]);
   const groups = [
     [
       "World 子进程 · Hub 与内建通道",
@@ -96,19 +111,19 @@ export function endpoints(
     [
       "VRChat",
       [vrc + "vrc.ts"],
-      "启用插件并指定 `EMA_VRC_AGENT_ID` 后，World 只提供状态查询。本机桌面入口另走 " +
+      "启用插件并在 Penguin 中指定 `agentId` 后，World 只提供状态查询。本机桌面入口另走 " +
         code("POST " + desktop) + "。" + fileLink(code("createVrcDesktop"), vrc + "vrc-desktop.ts") +
         " 核对本机同源请求；`prepare` 取得的短期凭据须在用户确认后随 `open` 交回。",
     ],
     [
       "World 子进程 · 书架、贴图与浏览",
-      [host + "routes/hub-sticker-surf-routes.ts"],
+      ["packages/ema/src/world/hub-sticker-surf-routes.ts"],
       "`GET /world/personal/discoveries?persona=ID` 只查获准来源的本地缓存。`q` 匹配来源、标题或摘录，`count` 为匹配总数。`offset` 从 0 起，每页最多 24 条。查询不刷新来源、不开页、不记翻阅。只有宿主的角色通道可以提交翻阅请求。",
     ],
     [
       "Penguin 宿主 · 认知、记忆与备忘",
       ["cognitive", "memory-memo"].map(
-        (n) => host + "routes/hub-" + n + "-routes.ts",
+        (n) => "packages/ema/src/world/hub-" + n + "-routes.ts",
       ),
       "宿主用 `/world/pending` 查询待处理的来信。`GET /world/memory/scenes` 列出记忆索引，`epoch` 展开一个时期包含的场景，`scene` 按场景编号从原文档案读取回合，不依赖索引可读。",
     ],
@@ -148,7 +163,6 @@ export function endpoints(
         if (!ts.isCallExpression(n)) return;
         const callee = n.expression.getText().split(".").at(-1);
         const arg = n.arguments[0];
-        if (callee === "serveStatus") record("/world/" + arg.text + "/status");
         if (callee === "serveMemory") record("/world/memory/" + arg.text);
         if (callee !== "serve" || !arg) return;
         if (ts.isStringLiteralLike(arg)) record(arg.text);
@@ -175,16 +189,12 @@ export function endpoints(
         extra.push(["Room", code("/" + x.text), "POST", location(room, n)]);
   });
   walk(declaration(real, "ownerRoutes"), (n) => {
-    if (!ts.isIfStatement(n)) return;
-    const match = n.expression.getText().match(/path\s*===\s*"(\/[^"]+)"/);
-    if (match)
-      extra.push([
-        "Real World",
-        code(match[1]),
-        n.expression.getText().includes('"GET"') ? "GET" : "POST",
-        location(real, n),
-      ]);
+    if (!ts.isCallExpression(n) || n.expression.expression?.getText() !== "app") return;
+    const [route] = n.arguments;
+    if (!ts.isStringLiteral(route)) throw Error("Review Real World route");
+    extra.push(["Real World", code(route.text), n.expression.name.text.toUpperCase(), location(real, n)]);
   });
+  if (!extra.some(([plugin]) => plugin === "Real World")) throw Error("Missing Real World routes");
   add(
     "http",
     "索引",
@@ -198,10 +208,10 @@ export function endpoints(
         ["模块", "挂载前缀", "宿主认证", "顺序", "贡献标识", "绑定"],
         http.map(({ name, c, bind }) => [mod(name), code(c.prefix), c.auth, c.order, code(c.id), bind]),
       ),
-      fileLink(code("createActorMcp"), actorMcp) + " 只把 " + code("POST " + mcp) +
+      fileLink(code("ActorMcp.routes"), actorMcp) + " 只把 " + code("POST " + mcp) +
         " 交给 MCP SDK。请求的 `Host` 必须是回环地址，且不能带 `Origin`。表中的 `none` 表示不走工坊的用户认证。",
       link("角色工具", "interfaces/ActorTool") + "固定为发言、行动和回忆。增删 World 不改变工具名和参数结构，本轮可访问的世界和对象按实际授权提供。",
-      fileLink(code("ActorActions.call"), actionsFile) + " 先核对本轮凭证，再核对同一会话" +
+      fileLink(code("ActorMcp.call"), actorMcp) + " 先定位本轮引用，再核对同一会话" +
         link("主任务正在执行的工具调用", "interfaces/PenguinRunningTools") +
         "。工具名和完整参数必须一致。同一任务按调用编号分别受理，每个编号只用一次。排到执行时还要确认任务和调用仍然有效。",
       "## 角色的对外发言",
@@ -223,19 +233,17 @@ export function endpoints(
         [code("invitation"), "`offer({activity, when})` · `withdraw({ref})` · `answer({ref, state})`", "记录发出的邀请、撤回或对方的回应，不代替发言。"],
       ]),
       "例如 `act({here, world: 'room', action: 'move', args: {object: 'desk'}})` 请求走到书桌旁。是否生效看" + link("执行回执", "world:行动与回执") + "；`started` 只表示已经开始。",
-      tool("recall", "ActorInputs", "现场行动与回忆"),
+      tool("recall", "ActionInputs", "现场行动与回忆"),
       "本轮给出 `from` 才能回想，与是否有收件对象 `to` 无关。`query` 填记得的一段原话。默认记忆忽略大小写和空白后按连续文字匹配，不分词，也不做语义搜索。例如「约定 第三章」匹配不到「约定明天读第三章」。 " +
         link("近期对话与主动回想", "memory:近期对话的选取"),
       "## Studio 与工坊",
-      "EMA 服务在 " + code(admin) + " 提供管理接口，使用 Penguin 用户认证。工坊是这些接口的客户端。下表列出相对路径。`GET /persona/chat` 读取角色会话，`POST /persona/chat` 发送消息或重置。工坊私聊带 `turnId` 时，可用原编号和原文重试。对应模块：" +
-        " " + mod("UseEmaPlugin"),
-      "`POST /persona/chat/receipt` 供 Room 使用。`send` 提交带编号的消息，`status` 只查结果，不会重发。两个入口按角色、来源和项目分别核对编号。" +
-        " " + link("私聊回执与重试", "storage:私聊回执与重试"),
-      "菜单与 Ema 提议共用" + link("工坊编辑器", "boot:入口对照") +
-        "。编辑提交到各自的业务接口，`/studio/receipts` 只管理提议、结果和摘要回执。它与对话模型、音色和自主活动设置都要求桌面或密码登录的管理员身份。",
-      table(["相对路径", "方法", "分派或处理器"], studio),
+      link("Studio", "packages/ema-studio") + " 和独立 Room 访问伙伴原机的 " + code(admin) + "。" + fileLink("操作表", registry) + "登记 " + operations.length + " 项。`:id` 标识伙伴，不证明调用者身份。路径参数逐段编码，不在查询或正文重复传。",
+      fileLink(code("createUseEmaRoutes"), host + "routes.ts") + " 要求 Penguin 用户认证。`admin` 限桌面或密码登录的管理员；`scope`、`project` 和 " + link("编辑回执", "boot:管理操作与回执") + "（`X-Ema-Edit`）还要核对账号和默认项目。`world` 另查请求来源和工坊审批标头。",
+      "进程内 SDK " + fileLink(code("handleWorkbenchRequest"), host + "module.ts") + " 共用其中 " + operations.filter(r => !r.studioOnly).length + " 项，方法和路径相同，`query`、`body` 分开传。SDK 只供可信调用方使用，不做 Penguin 用户认证；`project` 仍限默认项目。仅限 HTTP 的操作返回 404。",
+      table(["方法与相对路径", "HTTP 身份", "SDK", "编辑回执", "声明"], studio),
+      link("工坊消息与 Room 回合", "storage:私聊回执与重试") + "按伙伴、来源和项目核对编号。工坊对消息集合用 POST 发信，DELETE 重置。独立 Room 用 PUT 提交指定回合，GET 只查结果。",
       "## Room 与 Real World",
-      "这两组管理请求各用本插件的前缀。Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件（Real World）供所有者查询状态、搜索城市和配置数据源。工坊通过 EMA 服务的 `/access/worlds` 提交跨世界访问审批。",
+      "Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件只查询城市，不保存来源。" + fileLink("跨世界审批", "docs/WORLD-ACCESS.md") + "由工坊提交给 EMA 服务，不经 Room 或 `/world/` 路由转交。",
       table(["插件", "相对路径", "方法", "分派"], extra),
       "## World 路由约定",
       "下列 `/world/` 路径也接在 EMA 服务前缀后。宿主路由器先处理请求，没有匹配时才通过进程间通信（IPC）转给 World 子进程。`:id` 表示路径参数，`*` 表示处理器继续解析余下的路径。路由入口：" +
@@ -245,7 +253,7 @@ export function endpoints(
   );
 
   const cli = terminal + "index.ts",
-    teacher = host + "services/teacher-setup.ts";
+    teacher = host + "teacher.ts";
   const purpose = {
     sandbox: "查看沙箱状态、核对可执行文件或生成平台配置。",
     world: "列出路由、读取资源、提交动作或安排延后处理。`ema world post` 供人手动提交请求，不能代替角色的发言工具。",
@@ -334,7 +342,7 @@ export function endpoints(
       "`ema world` 访问运行中的宿主或 `--url` 指定的服务。B 站结果可由[插件格式化](../../plugins/ema-world-bilibili/src/cli.ts)。`--raw` 不加载展示逻辑。",
     ),
   );
-  if (tools.length !== registrations.size || tools.length !== actorInputs.length)
+  if (tools.length !== registrations.size || tools.length !== actionInputs.length)
     throw Error("Review EMA tool registrations");
   return tools;
 }

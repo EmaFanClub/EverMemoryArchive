@@ -1,18 +1,11 @@
-import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
 import { SimpleEmaRouter, SqliteWorldStore, type EmaCtx } from "@prism-shadow/ema-world";
 import { createQQBotWorld } from "../src/index.js";
 
 describe("QQ Bot security regressions", () => {
-  it("P0-5: HTTP /actions/probe and /actions/reconfigure ignore appSecretFile and dbPath", async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "qqbot-s1-"));
-    const sensitiveFile = path.join(tmpDir, "sensitive.txt");
-    fs.writeFileSync(sensitiveFile, "DO_NOT_EXFILTRATE", "utf8");
-
+  it("P0-5: HTTP cannot override or persist QQ options", async () => {
     const router = new SimpleEmaRouter();
     const batcher = new SimpleEmaInputBatcher({ dbPath: ":memory:" });
     const store = new SqliteWorldStore(":memory:");
@@ -29,39 +22,30 @@ describe("QQ Bot security regressions", () => {
     const ctx: EmaCtx = { router, inputBatcher: batcher };
     const disp = world.start(ctx);
     try {
-      const probeRes = await router.app.request("/world/qqbot/actions/probe", {
+      const request = {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ appId: "12345", appSecretFile: sensitiveFile }),
-      });
-      const probeJson = (await probeRes.json()) as { ok: boolean; error?: string };
-      expect(probeJson.ok).toBe(false);
-      // Must fail due to missing AppSecret rather than reading appSecretFile
-      expect(probeJson.error).toContain("AppSecret");
-
-      await router.app.request("/world/qqbot/actions/reconfigure", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          appId: "12345",
-          appSecretFile: sensitiveFile,
-          dbPath: path.join(tmpDir, "hijacked.sqlite"),
-        }),
-      });
-      expect(world.config.appSecretFile).toBeUndefined();
+        body: JSON.stringify({ appId: "12345", appSecret: "not-allowed", dbPath: "not-allowed" }),
+      };
+      const probe = await router.app.request("/world/qqbot/actions/probe", request);
+      expect(probe.status).toBe(400);
+      expect(await probe.text()).not.toContain("not-allowed");
+      const change = await router.app.request("/world/qqbot/actions/reconfigure", request);
+      expect(change.status).toBe(404);
+      expect(world.config.appId).toBe("");
       expect(world.config.dbPath).toBe(":memory:");
     } finally {
       disp.dispose();
       batcher.dispose();
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      store.close();
     }
   });
 
-  it("P0-6: Observer HTTP push & Reverse WS fail closed without observerToken, and reconfigure updates WS auth dynamically", async () => {
+  it("P0-6: Observer HTTP push & Reverse WS fail closed without observerToken, until mounted with one", async () => {
     const router = new SimpleEmaRouter();
     const batcher = new SimpleEmaInputBatcher({ dbPath: ":memory:" });
     const store = new SqliteWorldStore(":memory:");
-    const world = createQQBotWorld({
+    let world = createQQBotWorld({
       config: {
         dbPath: ":memory:",
         appId: "1900000001",
@@ -73,7 +57,7 @@ describe("QQ Bot security regressions", () => {
       store,
     });
     const ctx: EmaCtx = { router, inputBatcher: batcher };
-    const disp = world.start(ctx);
+    let disp = world.start(ctx);
 
     const server = http.createServer((_req, res) => {
       res.statusCode = 404;
@@ -109,8 +93,9 @@ describe("QQ Bot security regressions", () => {
       });
       expect(failStatus).toBe(401);
 
-      // 3. Hot reconfigure sets observerToken -> Reverse WS with new token now succeeds dynamically!
-      world.reconfigure({ observerToken: "rotated-secret-42" });
+      disp.dispose();
+      world = createQQBotWorld({ config: { ...world.config, observerToken: "rotated-secret-42" }, store });
+      disp = world.start(ctx);
 
       const okStatus = await new Promise<number>((resolve, reject) => {
         const ws = new WebSocket(
@@ -128,6 +113,7 @@ describe("QQ Bot security regressions", () => {
       server.close();
       disp.dispose();
       batcher.dispose();
+      store.close();
     }
   });
 });

@@ -1,5 +1,5 @@
 import type { DialogueSignal } from "@prism-shadow/ema-action-motion";
-import { isDelivery } from "@penguinharness/use-ema/companion-contract";
+import { isDelivery } from "@prism-shadow/ema-transcript/bubble.js";
 import { readingMs } from "./delivery-track.js";
 
 const origin = "http://127.0.0.1:17367";

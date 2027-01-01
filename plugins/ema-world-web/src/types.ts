@@ -2,7 +2,7 @@
  * @prism-shadow/ema - Web World Types & Schemas
  *
  * Conforms to:
- * - RFC-0001 (EmaWorld and EmaActor interfaces, multi-part topology, transactional input batching)
+ * - RFC-0001 (World interactions, multi-part topology, transactional input batching)
  * - RFC-0002 (Social Media Channel Architecture: EmaNode, EmaChannel, EmaChannelItem)
  */
 

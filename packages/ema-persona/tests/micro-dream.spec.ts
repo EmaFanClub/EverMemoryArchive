@@ -74,11 +74,11 @@ function writeSampleTrace(tracePath: string, turns: Array<{ user: string; assist
 }
 
 describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
-  it("isolates incremental D_0 batches and never treats a summary as an instruction to open or close a loop", async () => {
+  it("keeps private and mixed-channel D_0 batches separate across incremental updates", async () => {
     const tmp = mkTmpDir();
     const statePath = path.join(tmp, "cognitive-state.json");
     const archiveDbPath = path.join(tmp, "cold-archive.sqlite");
-    const tracePath = path.join(tmp, "sess-ol_001.jsonl");
+    const tracePath = path.join(tmp, "sess-channels_001.jsonl");
 
     const mixed = [
       {
@@ -97,11 +97,7 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
     fakeClient.complete = async (prompt): Promise<LlmCallResponse> => {
       prompts.push(prompt);
       return {
-        text: JSON.stringify({
-          title: "fixture", summary: "recorded",
-          openLoops: [{ title: "invented", summary: "invented follow-up", dueInMinutes: 60 }],
-          resolvedLoopIds: ["invented-resolution"],
-        }),
+        text: JSON.stringify({ title: "fixture", summary: "recorded" }),
         thinking: "", sessionId: "summary", metrics: emptyMetrics(),
       };
     };
@@ -127,7 +123,7 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
     );
 
     const mixedRes = await engine.runMicroDreamD0(state, {
-      routeSessionId: "sess-ol",
+      routeSessionId: "sess-channels",
       tracePathOverride: tracePath,
     });
     expect(mixedRes.status).toBe("committed");
@@ -142,7 +138,7 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
       },
     ]);
     const singleRes = await engine.runMicroDreamD0(state, {
-      routeSessionId: "sess-ol",
+      routeSessionId: "sess-channels",
       tracePathOverride: tracePath,
     });
     expect(singleRes.status).toBe("committed");
@@ -151,13 +147,8 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
     expect(prompts).toHaveLength(2);
     expect(prompts[1]).toContain("拔智齿");
     expect(prompts[1]).not.toMatch(/体检|qqbot:group:g1/);
-    expect(prompts.join("")).not.toMatch(/openLoops|resolvedLoopIds/);
-    for (const output of [mixedRes, singleRes, state]) {
-      expect(JSON.stringify(output)).not.toMatch(/invented|extractedOpenLoops|resolvedLoopIds/);
-    }
     const stored = readCognitiveState(statePath);
     expect(stored?.memoryIndex).toHaveLength(2);
-    expect(JSON.stringify(stored)).not.toContain("invented");
   });
 
   it("finds exact 0-based root assistant ordinal while skipping compaction spans, scalars, and subagents", () => {
@@ -385,10 +376,10 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
     );
 
     // 1. Malformed D_0 JSON is rejected and does NOT advance cursor
-    const badRes = await engine.runMicroDreamD0(state, {
-      routeSessionId: "sess-test-1",
-      tracePathOverride: tracePath,
+    fakeClient.resolveRouteSession = async () => ({
+      sessionId: "sess-test-1", agentId: "sakana_test", projectId: "fixture", status: "idle", tracePath,
     });
+    const badRes = await engine.runMicroDreamD0(state, {routeSessionId: "sess-test-1"});
     expect(badRes.status).toBe("rejected_invalid_output");
     expect(badRes.archivedTurnsCount).toBe(0);
     expect(readColdArchiveRecords(archiveDbPath)).toEqual([]);
@@ -399,17 +390,12 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
 
     // 2. Valid D_0 commits via coordinator, defers AGENTS.md sync, and flushes cleanly on flushOnIdle()
     returnMalformed = false;
-    const coordinator = new EmaMicroDreamCoordinator({
-      engine,
-      state,
-      idleFlushMs: 60_000,
-    });
-
-    const d0 = await coordinator.triggerD0("sess-test-1", { tracePathOverride: tracePath });
-    expect(d0?.status).toBe("committed");
+    const coordinator = new EmaMicroDreamCoordinator({ engine, state });
+    coordinator.notifyBatchProcessed("sess-test-1");
+    await coordinator.flushOnIdle(-1);
+    expect(coordinator.getStatus().lastD0?.status).toBe("committed");
     expect(calls).toHaveLength(2);
     expect(calls[1]).toEqual(calls[0]);
-    expect(d0?.agentsMdSynced).toBe(false);
     expect(state.memoryIndex).toHaveLength(1);
     expect(state.memoryIndex[0].sceneId).toBe("live_" + hash("sha256", JSON.stringify(["sess-test-1",1,1])));
     expect(state.sessionTurnCursors["sess-test-1"]).toBe(1);
@@ -425,9 +411,6 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
     expect(fs.readFileSync(agentsMdPath, "utf8")).toBe("ORIGINAL_AGENTS_MD");
     expect(coordinator.getStatus().agentsSyncPending).toBe(true);
 
-    // Stale timer generations must not flush on top of a foreground burst.
-    await coordinator.flushOnIdle(-1);
-    expect(fs.readFileSync(agentsMdPath, "utf8")).toBe("ORIGINAL_AGENTS_MD");
     await coordinator.flushOnIdle();
     expect(JSON.stringify(state.memoryIndex)).toContain("试讲改期下周三");
     expect(fs.readFileSync(agentsMdPath, "utf8")).not.toContain("试讲改期下周三");
@@ -925,12 +908,10 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
         };
       }},
     }, {client});
-    const coordinator = new EmaMicroDreamCoordinator({engine, state});
-    expect(await coordinator.triggerD1()).toMatchObject({accepted:true, attemptsRun:2});
+    expect(await engine.runCompressionDreamD1(state, {force:true})).toMatchObject({accepted:true, attemptsRun:2});
     expect(state.memoryIndex[0].summary).toBe("short");
-    expect(coordinator.getStatus()).toMatchObject({selectorId:"first", teacherId:"local", d1Runs:1});
-    coordinator.dispose();
-    expect(await coordinator.triggerD1()).toBeNull();
+    engine.dispose();
+    await expect(engine.runCompressionDreamD1(state, {force:true})).rejects.toThrow("archive changed");
     expect({selects, checks, requests}).toEqual({selects:1, checks:2, requests:2});
   });
 

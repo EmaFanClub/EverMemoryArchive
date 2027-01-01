@@ -4,7 +4,7 @@ Official Web Chatroom horizontal World plugin for [EverMemoryArchive (EMA)](http
 
 ## Capabilities
 
-- Contributes `worldId: "web"` to `UseEmaPlugin.worlds` via PenguinHarness DI.
+- Set `initialSessions` in **Penguin Settings → Plugins → EMA World · Web Room**, one room ID per line (default: `default`). Reload EMA and the plugin or restart Penguin. This does not choose a destination for `ema world post`; supply the channel or reply target explicitly.
 - Mounts `/world/web/*` in the single World child’s `SharedWorldHub`, providing local shared web chatrooms and multi-companion room sessions backed by SQLite.
 
 ## Scope & Permissions

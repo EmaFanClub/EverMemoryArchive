@@ -7,25 +7,23 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { Bind, Module } from "@prismshadow/penguin-core/plugin";
+import { Bind, Interface, Module, Use } from "@prismshadow/penguin-core/plugin";
 import type { Plugin } from "@prismshadow/penguin-core/plugin";
 import type { EmaWorld } from "@prism-shadow/ema-world/interfaces.js";
-import type { WorldSettings } from "@prism-shadow/ema-world/settings.js";
 import type { SqliteWorldStore } from "@prism-shadow/ema-world/worlds/sqlite-store.js";
+import type { WebWorldOptions } from "./types.js";
 import { WebWorld } from "./world.js";
-
-import { webSessions, settings } from "./config.js";
 
 export const PACKAGE_NAME = "@penguinharness/ema-world-web";
 export const WORLD_ID = "web";
 
-type WebConfig = WorldSettings & {
+type WebConfig = {
   personasDir: string;
-  activities?: { personas: Record<string, unknown> };
+  pinnedPersonaId?: string;
 };
 
 function resolvePrimaryCompanionInfo(cfg: WebConfig): { id: string; name: string } {
-  const pinnedPersonaId = Object.keys(cfg.activities?.personas || {})[0];
+  const { pinnedPersonaId } = cfg;
   let companionId = pinnedPersonaId || "companion";
   let companionName = pinnedPersonaId || "EMA Companion";
   if (pinnedPersonaId) {
@@ -49,6 +47,11 @@ function resolvePrimaryCompanionInfo(cfg: WebConfig): { id: string; name: string
   return { id: companionId, name: companionName };
 }
 
+@Interface()
+export abstract class PenguinPluginConfig {
+  abstract get(name: string): Record<string, unknown>;
+}
+
 @Module({
   contributes: {
     "PluginLibraryModule.cards": [
@@ -64,6 +67,20 @@ function resolvePrimaryCompanionInfo(cfg: WebConfig): { id: string; name: string
         preinstall: false,
       },
     ],
+    "PluginConfigProvider.groups": [
+      {
+        id: "ema-world-web",
+        title: "EMA · Web",
+        properties: {
+          initialSessions: {
+            type: "list",
+            title: "Initial chatroom IDs",
+            titleZh: "初始房间 ID",
+            default: ["default"],
+          },
+        },
+      },
+    ],
     "UseEmaPlugin.worlds": [
       {
         id: "ema-world-web.world",
@@ -76,31 +93,29 @@ function resolvePrimaryCompanionInfo(cfg: WebConfig): { id: string; name: string
           groupMention: true,
           media: true,
         },
-        configFields: [
-          { key: "channelId", label: "频道 ID", type: "text", placeholder: "web:chatroom:default" },
-          {
-            key: "initialSessions",
-            label: "初始房间列表",
-            type: "text",
-            placeholder: "default",
-          },
-        ],
       },
     ],
   },
 })
 export class EmaWorldWebPlugin {
-  @Bind("ema-world-web.world") world = () => ({ moduleUrl: import.meta.url, settings });
+  @Use() private readonly pluginConfig!: PenguinPluginConfig;
+
+  @Bind("ema-world-web.world") world = () => {
+    const { initialSessions } = this.pluginConfig.get("ema-world-web");
+    const options: Record<string, unknown> = { initialSessions };
+    return { moduleUrl: import.meta.url, options };
+  };
 }
 
 export const createWorld = (deps: {
   config: WebConfig;
+  options?: Pick<WebWorldOptions, "initialSessions">;
   store: SqliteWorldStore;
   dbPath: string;
 }): EmaWorld => {
   const companion = resolvePrimaryCompanionInfo(deps.config);
   return new WebWorld({
-    initialSessions: webSessions(deps.config),
+    initialSessions: deps.options?.initialSessions ?? ["default"],
     companionId: companion.id,
     companionName: companion.name,
     dbPath: deps.dbPath,

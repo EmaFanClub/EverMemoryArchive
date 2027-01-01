@@ -8,8 +8,8 @@ const agent = "/api/projects/default_project/agents/default_agent";
 const key = "ema.studio.teacher.v1:";
 const chat = "/api/sessions/s1";
 const tasks = chat + "/tasks";
-const receiptsUrl = "/api/plugins/@penguinharness/use-ema/studio/receipts";
-const briefUrl = receiptsUrl + "?sessionId=s1&userId=u&brief=1";
+const studio = "/api/plugins/@penguinharness/use-ema/studio", receiptsUrl = studio + "/sessions/s1/receipts";
+const briefUrl = receiptsUrl + "?userId=u&brief=1", cursor = receiptsUrl + "/cursor";
 const session = { projectId: "default_project", agentId: "default_agent", sessionId: "s1", status: "idle" };
 
 async function host(saved?: string) {
@@ -24,7 +24,7 @@ async function host(saved?: string) {
     ["/api/cli/commands", { commands: [{ package: "@penguinharness/use-ema", key: "ema.setup" }] }],
     [agent + "/sessions", { session }],
     [chat, { session }],
-    [receiptsUrl + "?userId=u", { receipts: [], count: 0, through: 0, summary: "" }],
+    [studio + "/receipts?userId=u", { receipts: [], count: 0, through: 0, summary: "" }],
     [briefUrl, { receipts: [], count: 0, through: 0, summary: "" }],
     [tasks, { sessionId: "s1", queued: false }],
   ]);
@@ -40,7 +40,7 @@ async function host(saved?: string) {
   vi.stubGlobal("window", { location });
   vi.stubGlobal("localStorage", { getItem: cache.get.bind(cache), setItem: cache.set.bind(cache) });
   vi.stubGlobal("fetch", api);
-  const writes = () => api.mock.calls.filter(([, x]) => x.method === "POST")
+  const writes = () => api.mock.calls.filter(([url, x]) => x.method === (url === cursor ? "PUT" : "POST"))
     .map(([url, x]) => [url, JSON.parse(String(x.body))]);
   const bridge = await import("../studio/teacher-session.js");
   return { ...bridge, location, cache, user, routes, api, writes };
@@ -204,7 +204,7 @@ it("carries the server brief on one native task and waits for both its acceptanc
   const h = await host("s1");
   const text = "\n\n上次改了什么？\n", summary = "2 项已完成：资料、语音。";
   h.routes.set(briefUrl, { receipts: [], count: 2, through: 9, summary });
-  h.routes.set(receiptsUrl, { ok: true });
+  h.routes.set(cursor, { ok: true });
   let accept!: () => void;
   h.routes.set(tasks, new Promise(resolve => { accept = () => resolve({ sessionId: "s1" }); }));
   const desk = (await h.getTeacherSession(true))!;
@@ -220,13 +220,13 @@ it("carries the server brief on one native task and waits for both its acceptanc
   accept();
   await Promise.all([send, completion]);
   await h.acknowledgeTeacherBrief(desk, brief);
-  expect(h.writes().slice(1)).toEqual([[receiptsUrl, { action: "ack", through: 9, userId: "u", sessionId: "s1" }]]);
+  expect(h.writes().slice(1)).toEqual([[cursor, { through: 9, userId: "u" }]]);
 });
 
 it("finishes the previous ACK before reading the next brief without losing an intervening save", async () => {
   const h = await host("s1"), ack = Promise.withResolvers<{ ok: boolean }>();
   h.routes.set(briefUrl, { receipts: [], count: 1, through: 2, summary: "旧内容" });
-  h.routes.set(receiptsUrl, ack.promise);
+  h.routes.set(cursor, ack.promise);
   const first = (await h.getTeacherSession(true))!;
   await h.sendTeacherMessage(first, "第一次");
   const brief = () => JSON.parse(String(h.api.mock.calls.at(-1)![1].body)).input[1].text;
@@ -240,7 +240,7 @@ it("finishes the previous ACK before reading the next brief without losing an in
   await h.sendTeacherMessage((await second)!, "第二次");
   expect(brief()).toContain("刚保存");
   expect(brief()).not.toContain("旧内容");
-  expect(h.writes().map(([url]) => url)).toEqual([tasks, receiptsUrl, tasks]);
+  expect(h.writes().map(([url]) => url)).toEqual([tasks, cursor, tasks]);
 });
 
 it("keeps unconfirmed changes on the server for the next send, without retrying a task", async () => {
@@ -251,10 +251,10 @@ it("keeps unconfirmed changes on the server for the next send, without retrying 
   const brief = JSON.parse(String(h.api.mock.calls.at(-1)![1].body)).input[1].text;
   await h.acknowledgeTeacherBrief(desk, brief + "另一轮");
   expect(h.writes()).toHaveLength(1);
-  h.routes.set(receiptsUrl, Error("offline"));
+  h.routes.set(cursor, Error("offline"));
   await h.acknowledgeTeacherBrief(desk, brief);
   await h.sendTeacherMessage((await h.getTeacherSession(true))!, "下一次");
-  expect(h.writes().map(([url]) => url)).toEqual([tasks, receiptsUrl, tasks]);
+  expect(h.writes().map(([url]) => url)).toEqual([tasks, cursor, tasks]);
   expect(JSON.parse(String(h.api.mock.calls.at(-1)![1].body)).input[1].text).toBe(brief);
 });
 
@@ -278,7 +278,7 @@ it("never redirects a reviewed proposal to a new namesake, including on a histor
   const edit = { action: "persona", persona: "苍星", fields: { owner: "小风" } } as const;
   const pin = { turn, id: "a", name: "苍星怜", target: "苍星", editAction: "persona" };
   const history = (receipts: object[] = []) => {
-    h.routes.set(receiptsUrl + "?sessionId=s1&userId=u", { receipts, count: 0, through: 0, summary: "" });
+    h.routes.set(receiptsUrl + "?userId=u", { receipts, count: 0, through: 0, summary: "" });
     return teacherProposals(session, t => t === turn, () => false, () => { throw Error("Unexpected editor"); });
   };
   state.personas = [{ id: "b", name: "苍星雪" }];

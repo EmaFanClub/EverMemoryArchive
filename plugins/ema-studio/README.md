@@ -43,8 +43,8 @@ While Mira’s chat is visible, Studio checks for new messages about every five 
 External messages show the source and sender (for example, **QQ 群聊 · 小林**)
 instead of appearing as your own. A display name is not proof of identity.
 
-A **对话模型** override applies only to your account, project and chosen companion in Studio.
-Save **跟随角色** to clear it without changing Ema’s model or the companion’s defaults.
+Choose **对话模型** through Penguin’s model picker and save. The choice applies only
+to this Studio user, project, machine and companion. Save **跟随角色** to clear it.
 
 ### Upgrading from 0.1.2
 
@@ -57,12 +57,10 @@ point an older version at the migrated archive. See [migration and recovery](../
 
 ### Optional speech
 
-The administrator can open **修改 → 设置语音** from a local or HTTPS
-Studio page. Enter the shared MiniMax key in the settings form, never in a message.
-In a companion’s chat, use **伙伴设置 → 调整音色** to choose a **public voice ID** or restore the default.
-This neither synthesizes audio nor sets a global default.
-Studio can remove only credentials it created. Maintain external key files or mixed voices
-where they were configured. See [Studio voice and local Live2D](STAGE.md).
+An administrator sets the MiniMax key and default voice in **Penguin Settings → Plugins → EMA Service**.
+Studio ignores old TOML credentials. Never send keys to Ema or a companion.
+Use **伙伴设置 → 调整音色** for a public voice ID or follow the server default. Saving does not play audio.
+See [Studio voice and local Live2D](STAGE.md).
 
 ## Setup with Ema
 
@@ -82,8 +80,8 @@ and speech synthesis can incur separate charges.
 For *Have Mira call me Rain*, Ema can open a prefilled **资料与称呼** editor in her reply.
 Studio resolves Mira locally and requires a unique match. Check the name, edit the proposed
 term and save, or cancel. This sets a preference for how Mira addresses you, not her name
-or a scripted line. Each reply can propose one edit. You choose any backup file, enter
-credentials in the settings form and confirm sensitive changes yourself. A completed proposal
+or a scripted line. Each reply can propose one edit. Pick backup files yourself.
+Enter plugin credentials in Penguin settings, not in chat. A completed proposal
 shows its result in the original reply. An old proposal with no bound target cannot be applied.
 Changing the name or form of address shows both values, e.g. *Rain → River*.
 Reopening Mira’s chat shows the last successful change for her in your account and project.
@@ -96,17 +94,9 @@ Mira and the saved term *River*, not the draft. It records that save, not necess
 setting. No extra model call is made. An interrupted reply or lost acknowledgment can leave
 the summary pending. Queries, cancellations and failed saves do not count.
 
-### 修改 → 出场设定
-
-从「书页与耳机」开始，或自己勾选角色底色、填写「多留意」和「通常略过」。预览展示将交给角色的偏好说明。未确认的草稿只留在当前页面，切换角色互不影响。
-
-- 选择「核对并应用 → 确认应用」后，角色在下次对话或独处时能看到这份补充。修订时间不代表兴趣开始的时间，不改写过去的经历。
-- 口味不筛选标题，也不改变[公共书架](../../docs/reference/world.md#公共书架)的来源授权。角色可以挑感兴趣的内容，也可以什么都不读。
-- 版本按角色保存在角色目录的 `origin-taste.json`，最多保留 8 版，可核对恢复或停用补充。迁移时请单独保留这个文件；不是知识库或训练产物。
-
 ## Build & Test
 
-The [workbench entry](workbenches/ema/index.ts) handles health and Agent queries. Penguin compiles the views in `workbenches/ema/ui/`; the [browser bundle](tsup.config.ts) starts at [`studio/main.ts`](studio/main.ts). The [service routes](../use-ema/src/routes.ts) keep the existing `/api/plugins/@penguinharness/use-ema` prefix.
+The [workbench entry](workbenches/ema/index.ts) serves only a health check. The [browser bundle](tsup.config.ts) starts at [`studio/main.ts`](studio/main.ts). Use matching [service routes](../use-ema/src/routes/index.ts) on every companion host under `/api/plugins/@penguinharness/use-ema`. A working list does not prove that the host supports chat or playback.
 
 After `pnpm build`, run `pnpm --filter @penguinharness/ema-studio typecheck` and `pnpm --filter @penguinharness/ema-studio test` from the workspace root.
 

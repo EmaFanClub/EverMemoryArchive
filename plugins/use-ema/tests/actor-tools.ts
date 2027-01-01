@@ -1,18 +1,17 @@
-import type { ActorActions, ActorTool } from "../src/services/actor-actions.js";
+import type { ActorMcp, ActorTool } from "@prism-shadow/ema-actor/mcp.js";
+import { actorBinding } from "@prism-shadow/ema-actor/binding.js";
 
-// Stand in for Penguin's root tool registry, not the Actor's grant or handler.
-export function actorCall(actions: ActorActions, session: string, tool: ActorTool,
-  input: Parameters<ActorActions["call"]>[1]) {
-  const name = "mcp__ema__" + tool, toolCallId = crypto.randomUUID();
-  return actions.call(tool, input, {
-    listToolCalls: s => s === session ? [{ name, toolCallId }] : [],
-    liveRun: s => s === session ? { omitted: 0, records: [{ type: "model_msg", payload: {
-      type: "tool_call", name, tool_call_id: toolCallId, arguments: JSON.stringify(input),
-    } }] } : null,
-  });
+export const managedAt = (root: string, offline = false) => (directory: string, project: string) =>
+  ({ binding: actorBinding(directory, project, "studio:chat", root), offline });
+
+// Only the host's view of the live root call is synthetic.
+export function actorCall(mcp: ActorMcp, session: string, tool: ActorTool,
+  input: Parameters<ActorMcp["call"]>[1]) {
+  const call = { name: "mcp__ema__" + tool, toolCallId: crypto.randomUUID(), arguments: JSON.stringify(input) };
+  return mcp.call(tool, input, id => id === session ? [call] : []);
 }
 
-export function actorTools(actions: ActorActions, session: string, prompt: string) {
+export function actorTools(mcp: ActorMcp, session: string, prompt: string) {
   const grants = prompt.slice(prompt.lastIndexOf("\nfrom: ") + 1);
   const from = grants.match(/^from: ([\w-]+)$/m)?.[1];
   const targets = [...grants.matchAll(/^(.+)\nto: ([\w-]+)$/gm)];
@@ -27,17 +26,17 @@ export function actorTools(actions: ActorActions, session: string, prompt: strin
     },
     post(messages: string[], target = to) {
       if (!target) throw Error("Task has no unique post destination");
-      return actorCall(actions, session, "post", { to: target, messages });
+      return actorCall(mcp, session, "post", { to: target, messages });
     },
     act(world?: string, action?: string, args?: Record<string, unknown>) {
       if (!here) throw Error("Task has no World reference");
-      return actorCall(actions, session, "act", {
+      return actorCall(mcp, session, "act", {
         here, ...(world !== undefined && { world }), ...(action !== undefined && { action }), ...(args && { args }),
       });
     },
     recall(query: string, source = from) {
       if (!source) throw Error("Task has no memory reference");
-      return actorCall(actions, session, "recall", { from: source, query });
+      return actorCall(mcp, session, "recall", { from: source, query });
     },
   };
 }

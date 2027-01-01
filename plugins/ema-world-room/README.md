@@ -125,9 +125,8 @@ and QQ screen access are not part of this binding.
 For an SSH home moving from `book-v1` to `room-v2`, update the visitor
 program on this device. On the original host, update UseEma and the bundled
 [resident relay](../ema-world-room-hd0/resident/owner.mjs) at `current/life/owner.mjs`.
-Updating the two workbenches alone does not change the
-[paired programs](../../docs/reference/migration.md#升级配对房间). A working live
-view only verifies viewing. Local `@actor` homes use IPC instead.
+Match the [paired programs](../../docs/reference/migration.md#升级配对房间) to the service for chat, turn receipts and playback.
+Updating the workbenches alone is not enough. A live view only verifies viewing. Local `@actor` homes use IPC instead.
 
 Check the installed visitor program separately. Older builds such as
 `9bba0582` with `notice-visit` can announce a visit after about six seconds

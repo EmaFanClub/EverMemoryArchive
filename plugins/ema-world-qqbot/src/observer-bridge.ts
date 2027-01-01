@@ -76,7 +76,6 @@ export class QQBotObserverBridge {
     this.wsObserver = new OneBotWsObserver({
       wsUrl: cfg.observerWsUrl,
       accessToken: cfg.observerToken,
-      getAccessToken: () => deps.getConfig().observerToken,
       knownGroups: cfg.observerGroups,
       onEvent: (ev) => {
         const wsStatus = this.wsObserver.getStatus();
@@ -382,12 +381,7 @@ export class QQBotObserverBridge {
             this.deps.onObserverFaceLateMatch({
               messageId: pendingMsg.itemId,
               channelId: pendingMsg.channelId,
-              senderId: pendingMsg.senderId,
-              senderName: pendingMsg.senderName,
-              summary: record.summary,
               attachment,
-              timestamp: record.eventTime,
-              targetPersona: pendingMsg.targetPersona,
             }),
           ).catch((err) => {
             console.error("[EMA QQBot] Error in onObserverFaceLateMatch:", err);

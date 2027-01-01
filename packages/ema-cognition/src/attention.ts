@@ -64,9 +64,15 @@ export function idleDeadline(now: number, cadence: Cadence = {}, sample = Math.r
   return Math.floor(now) + 60 * Math.round(from + (to - from) * sample);
 }
 
-export function attentionDeadline(now:number,idle:number|((now:number)=>number),end?:number) {
-  const wake=Number.isFinite(end) ? end! : typeof idle==="function" ? idle(now) : idle;
+export function attentionDeadline(now:number,idle:number|((now:number)=>number),end?:number,duration?:number) {
+  const wake=Number.isFinite(end) ? end! : duration && Number.isSafeInteger(duration)
+    ? Math.floor(now)+duration : typeof idle==="function" ? idle(now) : idle;
   return Math.max(Math.floor(now)+60,Math.ceil(wake));
+}
+
+/** A completed action can bring the existing alarm forward, never into its first minute. */
+export function completedDeadline(since:number,now:number,next:number) {
+  return Math.max(since+60,Math.min(next,Math.floor(now)+1));
 }
 
 export function retryAttention(previous:number,f:{error:string; now:number; renew?:number}) {

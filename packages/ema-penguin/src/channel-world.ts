@@ -13,18 +13,13 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import {
   EmaWorld,
   type EmaCtx,
-  type EmaActor,
+  type WorldCaller,
   type EmaInput,
   type Disposable,
   type EmaWorldPart,
   type Id,
 } from "@prism-shadow/ema-world/interfaces.js";
-import { worldStringList, type WorldSettings } from "@prism-shadow/ema-world/settings.js";
 import { assertAgentIdentity } from "./identity.js";
-
-export function penguinChannels<C extends WorldSettings>(cfg: C) {
-  return worldStringList(cfg, "channel", "channels");
-}
 
 export interface PenguinChannelWorldOptions {
   /** Array of monitored channel IDs (Parts). None by default. */
@@ -352,10 +347,10 @@ export class PenguinChannelWorld extends EmaWorld {
   }
 
   /**
-   * Interacts with a specific channel part on behalf of an EMA Actor.
+   * Requests a channel operation on behalf of the caller.
    * Enforces agent identity verification before any dispatch.
    */
-  interact(_ctx: EmaCtx, _actor: EmaActor, id: Id, ...args: unknown[]): Disposable {
+  interact(_ctx: EmaCtx, _caller: WorldCaller, id: Id, ...args: unknown[]): Disposable {
     // Strictly verify operating employee identity
     assertAgentIdentity(this.env);
 

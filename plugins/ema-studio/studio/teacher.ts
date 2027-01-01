@@ -1,3 +1,4 @@
+import { studioResult } from "@prism-shadow/ema-transcript/studio.js";
 import { clearTeacherDraft } from "./chat.js";
 import { readReceipts, setEditSession, type ReceiptList } from "./changes.js";
 import { state } from "./state.js";
@@ -27,7 +28,6 @@ let notice = "";
 function studioLinks(go: (target: StudioTarget) => void): StudioLink {
   return href => {
     if (href === "#studio/create") return { label: "创建伙伴", open: () => go({ page: "create" }) };
-    if (href === "#studio/voice") return { label: "设置语音", open: () => go({ page: "voice" }) };
     const [studio, page, id, extra] = href.split("/");
     if (studio !== "#studio" || (page !== "budget" && page !== "persona") || !id || extra !== undefined) return;
     const person = state.personas.find(p => p.id === id);
@@ -54,7 +54,7 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
     if (left || restored) return;
     restored = true;
     const last = receipts.find(row => row.turn === "" && row.result?.state === "saved");
-    if (last?.result) studioView.renderReceipt({ ...last.result, name: last.name }, true);
+    if (last) studioView.renderReceipt(studioResult(last), true);
   }
   let sent: { sessionId: string; text: string; after: number; accepted: boolean; turn?: string; brief?: string } | undefined;
   // History can win the race against the 202. Neither the text nor the 202 alone identifies the turn.

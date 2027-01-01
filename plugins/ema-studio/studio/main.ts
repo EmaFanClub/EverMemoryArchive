@@ -5,7 +5,6 @@ import {
   navigateWorkbench, showError, state, textAreaById,
 } from "./state.js";
 import { leaveStage, stopSpeech } from "./sound-stage.js";
-import { loadAvailableModels } from "./models.js";
 import { cancelEdit, closeEditor, closeInspector } from "./panels.js";
 import {
   cancelPersonaSelection,
@@ -35,7 +34,6 @@ import {
   switchArchiveTab,
 } from "./archive.js";
 import { bindTrajectory } from "./trajectory.js";
-import { renderWorldCatalog } from "./worlds.js";
 import { initAvatarCropper } from "./cropper.js";
 import { loadActivitySummary, stopActivityRead } from "./companion-settings.js";
 import {
@@ -130,7 +128,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     void exportPortableBackup();
   });
 
-  const archiveTabOrder: ArchiveTab[] = ["memory", "loops", "journal", "memos"];
+  const archiveTabOrder: ArchiveTab[] = ["memory", "journal", "memos"];
   document.querySelectorAll(".archive-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       const tab = btn.getAttribute("data-archive-tab") as ArchiveTab | null;
@@ -182,21 +180,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  // Step 4: World Connectors (List Configuration)
-  document.getElementById("btn-open-world-catalog")?.addEventListener("click", () => {
-    const panel = document.getElementById("world-catalog-panel");
-    if (panel) {
-      const nextShow = panel.style.display === "none";
-      panel.style.display = nextShow ? "block" : "none";
-      if (nextShow) renderWorldCatalog();
-    }
-  });
-
-  document.getElementById("btn-close-world-catalog")?.addEventListener("click", () => {
-    const panel = document.getElementById("world-catalog-panel");
-    if (panel) panel.style.display = "none";
-  });
-
   // Per-companion spending
   document.getElementById("topbar-budget-pill")?.addEventListener("click", () => {
     studioActions.open("spending", state.currentId);
@@ -233,7 +216,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   chooseTeacher();
-  loadAvailableModels();
   fetchPersonaCards();
   void fetchPersonasList();
 

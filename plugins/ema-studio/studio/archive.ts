@@ -1,5 +1,5 @@
 import {
-  apiUrl,
+  personaUrl,
   editing,
   inspecting,
   escapeHtml,
@@ -66,14 +66,12 @@ export function switchArchiveTab(tab: ArchiveTab, focusTab = false): void {
   if (editable(state.currentId)) editTab = tab;
   document.querySelectorAll<HTMLElement>(".archive-tab").forEach((btn) => {
     const isActive = btn.getAttribute("data-archive-tab") === tab;
+    const panel = document.getElementById(btn.getAttribute("aria-controls")!);
+    if (panel) panel.style.display = isActive ? "flex" : "none";
     btn.classList.toggle("active", isActive);
     btn.setAttribute("aria-selected", isActive ? "true" : "false");
     btn.setAttribute("tabindex", isActive ? "0" : "-1");
     if (isActive && focusTab) btn.focus();
-  });
-  ["memory", "loops", "journal", "memos"].forEach((t) => {
-    const panel = document.getElementById(`archive-panel-${t}`);
-    if (panel) panel.style.display = t === tab ? "flex" : "none";
   });
 }
 
@@ -88,7 +86,7 @@ export async function loadPersonaArchive(targetPersonaId = state.currentId) {
   reading?.abort();
   const { signal } = reading = new AbortController();
   try {
-    const res = await fetch(apiUrl(`persona/archive?id=${encodeURIComponent(targetPersonaId)}`), { signal });
+    const res = await fetch(personaUrl(targetPersonaId, "/archive"), { signal });
     const data = await res.json();
     if (signal.aborted || targetPersonaId !== state.currentId) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -112,10 +110,7 @@ export async function exportPortableBackup() {
     await new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
     if (state.currentId !== targetPersonaId || !["accept", "full"].includes(dialog.returnValue)) return;
     const full = dialog.returnValue === "full";
-    const query = full
-      ? `persona/backup?id=${encodeURIComponent(targetPersonaId)}&includeColdArchive=1`
-      : `persona/backup?id=${encodeURIComponent(targetPersonaId)}`;
-    const res = await fetch(apiUrl(query));
+    const res = await fetch(personaUrl(targetPersonaId, full ? "/backup?includeColdArchive=1" : "/backup"));
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
       throw new Error(errData.error || `HTTP ${res.status}`);
@@ -151,39 +146,40 @@ export async function exportPortableBackup() {
   }
 }
 
-async function save(
-  id: string,
-  path: string,
-  fields: Record<string, unknown>,
-  message: string,
-) {
+type ArchiveWrite =
+  | { method: "POST"; fields: { title: string; content: string } | { source: "latest-message" } }
+  | { method: "PATCH"; sceneId: string; fields: { title: string; summary: string; keyFacts: string[] } }
+  | { method: "DELETE"; sceneId: string } | { method: "DELETE"; noteId: string };
+
+async function save(id: string, request: ArchiveWrite, message: string) {
   const person = state.persona;
   const signal = editorSignal();
   if (!signal || !editable(id) || person?.id !== id) return;
   try {
-    const res = await editFetch(apiUrl(path), {
-      method: "POST", signal,
+    const path = "sceneId" in request ? `/memory-index/${encodeURIComponent(request.sceneId)}`
+      : "noteId" in request ? `/notes/${encodeURIComponent(request.noteId)}` : "/notes";
+    const res = await editFetch(personaUrl(id, path), {
+      method: request.method, signal,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...fields, id }),
+      body: request.method === "DELETE" ? undefined : JSON.stringify(request.fields),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     if (signal.aborted || state.currentId !== id || state.persona !== person) return;
-    if (path === "persona/memory") {
+    if (!("sceneId" in request)) {
       if (data.success !== true || data.persona?.id !== id ||
-        (fields.action === "delete" && typeof data.changed !== "boolean"))
+        (request.method === "DELETE" && typeof data.changed !== "boolean"))
         throw Error(data.error || "未能确认伙伴笔记已保存。");
       person.memories = data.persona.memories;
       renderArchive();
     } else {
-      if (data.ok !== true || data.personaId !== id || data.action !== fields.action ||
-        (fields.sceneId ? data.committed !== true || data.sceneId !== fields.sceneId
-          : typeof data.alreadyTerminal !== "boolean" || data.loopId !== fields.loopId)) {
+      if (data.ok !== true || data.personaId !== id || data.committed !== true || data.sceneId !== request.sceneId ||
+        data.scope !== "active_memory_index_only" || data.coldArchiveUntouched !== true) {
         throw Error(data.error || "未能确认档案已更新。");
       }
       if (editing("memory-drawer") || inspecting("memory-drawer")) void loadPersonaArchive(id);
     }
-    if (data.alreadyTerminal || data.changed === false) return showToast("该项已处理，未重复修改。");
+    if (data.changed === false) return showToast("该项已处理，未重复修改。");
     showToast(data.agentsMdSynced === false ? "记忆索引已保存，但角色资料同步失败" : message);
     finishEdit(signal, true);
     return true;
@@ -195,16 +191,16 @@ async function save(
 export async function addManualMemory() {
   const title = inputById("mem-title-input")!;
   const content = textAreaById("mem-content-input")!;
-  const fields = { action: "add", title: title.value.trim(), content: content.value.trim() };
+  const fields = { title: title.value.trim(), content: content.value.trim() };
   if (!fields.title || !fields.content) return showError("请填写笔记标题与内容");
-  const saved = await save(owner, "persona/memory", fields, "已写入笔记");
+  const saved = await save(owner, { method: "POST", fields }, "已写入笔记");
   if (saved && title.value.trim() === fields.title && content.value.trim() === fields.content) {
     title.value = content.value = "";
   }
 }
 
 export function consolidateRecentMemory() {
-  return save(owner, "persona/memory", { action: "consolidate" }, "已摘录最近一条来信");
+  return save(owner, { method: "POST", fields: { source: "latest-message" } }, "已摘录最近一条来信");
 }
 
 // Detach the actual draft while inspecting. Refreshing a list must not recreate its inputs.
@@ -234,10 +230,10 @@ function editScene(id: string, scene: ArchiveSceneEntry) {
     event.preventDefault();
     const submitted = [title.value, summary.value, facts.value];
     const fields = {
-      sceneId: scene.sceneId, action: "edit", title: title.value.trim(), summary: summary.value.trim(),
+      title: title.value.trim(), summary: summary.value.trim(),
       keyFacts: facts.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
     };
-    const saved = await save(id, "persona/archive/memory-edit", fields, "记忆索引已更新");
+    const saved = await save(id, { method: "PATCH", sceneId: scene.sceneId, fields }, "记忆索引已更新");
     if (saved && sceneForm === form && [title, summary, facts].every((input, i) => input.value === submitted[i])) {
       sceneForm = undefined;
       renderArchive();
@@ -246,10 +242,6 @@ function editScene(id: string, scene: ArchiveSceneEntry) {
   sceneForm = form;
   renderArchive();
   title.focus();
-}
-
-function isOpenLoopActionable(status: string | undefined): boolean {
-  return status === "open" || status === "due" || status === "followed_up";
 }
 
 function formatArchiveTime(msOrIso: number | string | null | undefined): string {
@@ -263,15 +255,13 @@ function renderArchive() {
   const arch = archive?.personaId === state.currentId ? archive : null;
   const scenes = (arch?.memory?.scenes || []).filter(s => !s.rolledUpIntoEpochId);
   const l1Epochs = arch?.memory?.l1Epochs || [];
-  const openLoops = arch?.activities?.openLoops || [];
-  const activeLoops = openLoops.filter((l) => isOpenLoopActionable(l.status));
   const userMemories = state.persona?.memories || [];
   const count = scenes.length + l1Epochs.length + userMemories.length;
 
   const countLabel = document.getElementById("memory-count-label");
   if (countLabel) {
     if (arch) {
-      countLabel.textContent = `${count} 条记忆与笔记 · ${activeLoops.length} 条待办`;
+      countLabel.textContent = `${count} 条记忆与笔记`;
     } else {
       countLabel.textContent = `${userMemories.length} 条长期记录`;
     }
@@ -292,7 +282,6 @@ function renderArchive() {
   document.querySelectorAll(".archive-tab").forEach((btn) => {
     const tab = btn.getAttribute("data-archive-tab");
     if (tab === "memory") btn.textContent = `记忆 (${count})`;
-    else if (tab === "loops") btn.textContent = `待办 (${activeLoops.length})`;
     else if (tab === "journal") btn.textContent = `日记 (${(arch?.activities?.dreamJournal || []).length})`;
     else if (tab === "memos") btn.textContent = `备忘 (${(arch?.personalMemos?.items || []).length})`;
   });
@@ -389,60 +378,14 @@ function renderArchive() {
         const scene = scenes.find(s => s.sceneId === edit);
         if (scene) editScene(boundPersonaId, scene);
       } else if (removeScene) {
-        void save(boundPersonaId, "persona/archive/memory-edit", { action: "remove_from_index", sceneId: removeScene }, "已移出记忆索引，原始归档仍保留");
+        void save(boundPersonaId, { method: "DELETE", sceneId: removeScene }, "已移出记忆索引，原始归档仍保留");
       } else if (delMem) {
-        void save(boundPersonaId, "persona/memory", { action: "delete", memoryId: delMem }, "已删除笔记");
+        void save(boundPersonaId, { method: "DELETE", noteId: delMem }, "已删除笔记");
       }
     };
   }
 
-  // 2. Open Loops panel
-  const loopsEl = document.getElementById("archive-loops-list");
-  if (loopsEl) {
-    if (arch?.activities?.state === "read_error") {
-      loopsEl.innerHTML = `<div class="meta-label" style="color:var(--status-err);">读取待办失败。</div>`;
-    } else {
-      const loops = arch?.activities?.openLoops || [];
-      if (loops.length === 0) {
-        loopsEl.innerHTML = `<div class="meta-label">暂无待办。</div>`;
-      } else {
-        loopsEl.innerHTML = loops
-          .map((l) => {
-            const isActive = isOpenLoopActionable(l.status);
-            return `
-              <div class="memory-item">
-                <div class="memory-item-head">
-                  <span class="memory-item-title">${escapeHtml(l.title || l.id)}</span>
-                  <span class="archive-status-pill status-${escapeHtml(l.status)}">${escapeHtml(l.status)}</span>
-                </div>
-                <div class="memory-item-body">${escapeHtml(l.summary || "")}</div>
-                <div class="memory-item-tag">${escapeHtml(l.channelId || l.scope || "")}${l.dueAtMs ? ` · 预期 ${escapeHtml(formatArchiveTime(l.dueAtMs))}` : ""}</div>
-                ${
-                  write && isActive
-                    ? `<div class="archive-item-actions">
-                        <button class="btn btn-secondary btn-sm archive-mini-btn" data-loop-resolve="${escapeHtml(l.id)}" type="button">标记完成</button>
-                        <button class="btn btn-ghost btn-sm archive-mini-btn" data-loop-dismiss="${escapeHtml(l.id)}" type="button">忽略</button>
-                      </div>`
-                    : ""
-                }
-              </div>
-            `;
-          })
-          .join("");
-
-        loopsEl.onclick = event => {
-          const btn = (event.target as HTMLElement).closest("button");
-          if (!btn) return;
-          const { loopResolve, loopDismiss } = btn.dataset;
-          const loopId = loopResolve || loopDismiss;
-          if (loopId) void save(boundPersonaId, "persona/archive/open-loop",
-            { loopId, action: loopResolve ? "resolve" : "dismiss" }, loopResolve ? "已标记为完成" : "已忽略该待办");
-        };
-      }
-    }
-  }
-
-  // 3. Dream Journal & Social Browse panel
+  // 2. Dream Journal & Social Browse panel
   const journalEl = document.getElementById("archive-journal-list");
   if (journalEl) {
     if (arch?.activities?.state === "read_error") {
@@ -470,7 +413,7 @@ function renderArchive() {
     }
   }
 
-  // 4. Personal Memos panel
+  // 3. Personal Memos panel
   const memosEl = document.getElementById("archive-memos-list");
   if (memosEl) {
     if (arch?.personalMemos?.state === "read_error") {
@@ -478,7 +421,7 @@ function renderArchive() {
     } else {
       const items = arch?.personalMemos?.items || [];
       if (items.length === 0) {
-        memosEl.innerHTML = `<div class="meta-label">暂无个人备忘、待办或书签。</div>`;
+        memosEl.innerHTML = `<div class="meta-label">暂无个人备忘。</div>`;
       } else {
         memosEl.innerHTML = items
           .map(

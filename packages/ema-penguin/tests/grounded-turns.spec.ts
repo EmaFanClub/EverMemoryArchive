@@ -24,7 +24,7 @@ const trace = (...events: unknown[]) => parseSessionTraceTurns(
 );
 
 describe("One external conversation, not a transcript of model inputs", () => {
-  it("does not archive an authored disposition as someone speaking, even for plain fallback inputs", () => {
+  it("imports only the message after an old trace header and preserves literal mentions", () => {
     for (const prefix of ['revision="1"', 'source="author" kind="disposition" revision="2"']) {
       const header = `<OriginTaste ${prefix}>\nlikes books\n</OriginTaste>\n`;
       expect(trace(user(header + "hello"), end).map(t => t.inputText)).toEqual(["hello"]);
@@ -65,7 +65,11 @@ describe("One external conversation, not a transcript of model inputs", () => {
   });
 
   it("keeps a confirmed burst once, even without a final reply after a model failure", () => {
-    const msg = user(`<Input><Channel>${channel}</Channel><Message>hello</Message></Input>`);
+    const msg = user(`<Input><World>qqbot</World><Channel>${channel}</Channel><Name>阿南</Name><Message>hello</Message></Input>`);
+    const partial = ack({ totalCount: 2, interruptedByInbound: true });
+    expect(trace(msg, { ...post, arguments: JSON.stringify(post.arguments) }, partial, end)).toMatchObject([
+      { channel, sender: "阿南", inputText: "hello", actionText: "first" },
+    ]);
     const sent = ack({sentCount:2,messageIds:["x","y"],sentMessages:["approved","actual"]});
     expect(trace(msg,post,{type:"request_end",status:"fatal"},sent,sent,post,sent))
       .toMatchObject([{inputText:"hello",actionText:"approved\nactual"}]);

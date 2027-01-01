@@ -1,5 +1,5 @@
 import type { Quaternion, Vector3 } from "three";
-import type { Pair } from "./actor.ts";
+import type { Pair } from "./body.ts";
 
 // World-space IK targets; directions and rotations are not interchangeable.
 export interface HandTarget {
@@ -20,7 +20,7 @@ export interface FootTarget {
   pole: Vector3;
 }
 
-export interface ActorPose {
+export interface BodyPose {
   hip: Vector3;
   q: Quaternion;
   spine: Quaternion;
@@ -40,4 +40,4 @@ export interface ActorPose {
   patCuff?: number;
   patEar?: { side: "L" | "R"; bend: number };
 }
-export type BodyPoses = Pair<ActorPose>;
+export type BodyPoses = Pair<BodyPose>;

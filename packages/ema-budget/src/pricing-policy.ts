@@ -2,6 +2,17 @@
  * @prism-shadow/ema-budget - Dual-Track Budget Policy Types, Validation & Cost Estimates
  */
 
+// Same fixed estimate as Studio, not a live FX quote. USD caps have four
+// decimal places in the kernel. Round *down* from whole fen, never up.
+export const USD_TO_RMB = 7.25;
+
+export function allowanceUsd(value: string): number | undefined {
+  if (typeof value !== "string" || !/^(?:0|[1-9]\d{0,4})(?:\.\d{1,2})?$/.test(value)) return;
+  const fen = Math.round(Number(value) * 100);
+  if (fen > 1_000_000 * USD_TO_RMB) return;
+  return Math.floor(fen * 10_000 / (100 * USD_TO_RMB)) / 10_000;
+}
+
 export type EmaBudgetTrack = "essential" | "leisure";
 
 export type EmaBudgetCategory =
@@ -73,55 +84,25 @@ export interface ModelPricingEstimate {
   imageTokensPerFrame: number;
 }
 
-const KNOWN_SENSE_MODEL_PRICING: Record<string, ModelPricingEstimate> = {
-  "gemini-4-argon": {
-    inputUsdPerMtok: 2.0,
-    outputUsdPerMtok: 10.0,
-    audioTokensPerSec: 32,
-    imageTokensPerFrame: 300,
-  },
-  "gemini-3.8-flash": {
-    inputUsdPerMtok: 0.75,
-    outputUsdPerMtok: 3.75,
-    audioTokensPerSec: 32,
-    imageTokensPerFrame: 300,
-  },
-  "gemini-3.7-flash": {
-    inputUsdPerMtok: 0.75,
-    outputUsdPerMtok: 3.75,
-    audioTokensPerSec: 32,
-    imageTokensPerFrame: 300,
-  },
-  "gemini-3.5-flash-lite": {
-    inputUsdPerMtok: 0.3,
-    outputUsdPerMtok: 2.5,
-    audioTokensPerSec: 32,
-    imageTokensPerFrame: 300,
-  },
-  "gemini-3.1-flash-lite": {
-    inputUsdPerMtok: 0.25,
-    outputUsdPerMtok: 1.5,
-    audioTokensPerSec: 32,
-    imageTokensPerFrame: 300,
-  },
-  "deepseek-flash": {
-    inputUsdPerMtok: 0.3,
-    outputUsdPerMtok: 1.2,
-    audioTokensPerSec: 32,
-    imageTokensPerFrame: 300,
-  },
+// Sensory estimates use a common token scale, not a project model's cache rates.
+const SENSE_RATES: Record<string, [input: number, output: number]> = {
+  "gemini-4-argon": [2, 10],
+  "gemini-3.8-flash": [0.75, 3.75],
+  "gemini-3.7-flash": [0.75, 3.75],
+  "gemini-3.5-flash-lite": [0.3, 2.5],
+  "gemini-3.1-flash-lite": [0.25, 1.5],
+  "deepseek-flash": [0.3, 1.2],
 };
 
 export function resolveSenseModelPricing(modelId?: string): ModelPricingEstimate {
   const clean = (modelId || "").trim().toLowerCase().replace(/^google\//, "");
-  return (
-    KNOWN_SENSE_MODEL_PRICING[clean] || {
-      inputUsdPerMtok: 1.5,
-      outputUsdPerMtok: 7.5,
-      audioTokensPerSec: 32,
-      imageTokensPerFrame: 300,
-    }
-  );
+  const [inputUsdPerMtok, outputUsdPerMtok] = Object.hasOwn(SENSE_RATES, clean) ? SENSE_RATES[clean] : [1.5, 7.5];
+  return { inputUsdPerMtok, outputUsdPerMtok, audioTokensPerSec: 32, imageTokensPerFrame: 300 };
+}
+
+function senseCostUsd(price: ModelPricingEstimate, input: number, output: number): number {
+  const raw = (input / 1_000_000) * price.inputUsdPerMtok + (output / 1_000_000) * price.outputUsdPerMtok;
+  return Number(raw.toFixed(6));
 }
 
 export function estimateMediaSenseCostUsd(input: {
@@ -146,10 +127,46 @@ export function estimateMediaSenseCostUsd(input: {
   } else if (input.modality === "audio_full") {
     mediaIn = Math.max(60, Math.min(600, input.audioSeconds ?? 240)) * pricing.audioTokensPerSec;
   }
-  const raw =
-    ((textIn + mediaIn) / 1_000_000) * pricing.inputUsdPerMtok +
-    (outTokens / 1_000_000) * pricing.outputUsdPerMtok;
-  return Number(raw.toFixed(6));
+  return senseCostUsd(pricing, textIn + mediaIn, outTokens);
+}
+
+/** A project price is required for metered work. Never substitute the sense-model estimate. */
+export function sessionPricing(price?: {
+  unit: string;
+  cache_read: number;
+  cache_write: number;
+  output: number;
+} | null) {
+  if (price?.unit !== "usd_per_mtok" ||
+      ![price.cache_read, price.cache_write, price.output].every(n => Number.isFinite(n) && n >= 0) ||
+      !price.cache_write || !price.output) throw Error("pricing_missing");
+  const { cache_read, cache_write, output } = price;
+  return {
+    // Reserve against the higher input rate. Settlement uses the actual split.
+    hold: (16384 * Math.max(cache_write, cache_read) + 1024 * output) / 1e6,
+    costUsd: (input: number, cached: number, response: number) =>
+      (input * cache_write + cached * cache_read + response * output) / 1e6,
+  };
+}
+
+/** Prompt usage from a session is uncached; the ledger stores both input buckets together. */
+export function sessionCharge(metrics: {
+  promptTokens?: number;
+  cachedTokens?: number;
+  responseTokens?: number;
+  costUsd?: number;
+} | undefined, modelId?: string) {
+  if (!metrics) return;
+  const { promptTokens: input = 0, cachedTokens = 0, responseTokens = 0, costUsd } = metrics;
+  const promptTokens = input + cachedTokens;
+  if (![input, cachedTokens, responseTokens, promptTokens].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      (costUsd !== undefined && (!Number.isFinite(costUsd) || costUsd < 0)) ||
+      (!promptTokens && !responseTokens && !costUsd)) return;
+  return {
+    promptTokens,
+    responseTokens,
+    costUsd: costUsd ?? computeActualTokenCostUsd({ modelId, promptTokens, responseTokens }),
+  };
 }
 
 export function computeActualTokenCostUsd(input: {
@@ -158,10 +175,7 @@ export function computeActualTokenCostUsd(input: {
   responseTokens: number;
 }): number {
   const pricing = resolveSenseModelPricing(input.modelId);
-  const raw =
-    (Math.max(0, input.promptTokens) / 1_000_000) * pricing.inputUsdPerMtok +
-    (Math.max(0, input.responseTokens) / 1_000_000) * pricing.outputUsdPerMtok;
-  return Number(raw.toFixed(6));
+  return senseCostUsd(pricing, Math.max(0, input.promptTokens), Math.max(0, input.responseTokens));
 }
 
 export function validateBudgetPolicyConfig(

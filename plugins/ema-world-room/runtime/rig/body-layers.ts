@@ -1,5 +1,5 @@
-import type { GroundPoint, Slot } from "../contracts/actor.ts";
-import type { ActorPose, BodyPoses } from "../contracts/pose.ts";
+import type { GroundPoint, Slot } from "../contracts/body.ts";
+import type { BodyPose, BodyPoses } from "../contracts/pose.ts";
 import type { WorldFrame, Embrace } from "../contracts/world.ts";
 import { hdHeight as floorYAt } from "../scene/floor.mjs";
 import {
@@ -39,8 +39,8 @@ export function deskLayer(s: WorldFrame, poses: BodyPoses): number {
   } else if (s.mode === "rise" || s.mode === "sit") {
     const seat = s.mode === "rise" ? 26.64 + dt : 30.36 - dt;
     const v = clamp(seat, 26.64, 30.36);
-    let moving: ActorPose = v < 28.93 ? sitting(v) : dismount(v);
-    if (v < 27.3) moving = blend<ActorPose>(sitting(12.12), moving, ease(26.64, 27.3, v));
+    let moving: BodyPose = v < 28.93 ? sitting(v) : dismount(v);
+    if (v < 27.3) moving = blend<BodyPose>(sitting(12.12), moving, ease(26.64, 27.3, v));
     const w = ease(30.13, 30.36, v);
     self = blend(moving, self, w);
     swivel = -1.46 * ease(28.01, 29.09, v);
@@ -50,7 +50,7 @@ export function deskLayer(s: WorldFrame, poses: BodyPoses): number {
   return swivel;
 }
 
-export function cueLayer(s: WorldFrame, self: ActorPose): void {
+export function cueLayer(s: WorldFrame, self: BodyPose): void {
   const t = s.now;
   if (!["rise", "sit", "game"].includes(s.mode)) {
     const h = t - s.cued,
@@ -100,7 +100,7 @@ export function standingEmbrace(s: WorldFrame, [me, self]: BodyPoses, close: Emb
     const h = close;
     // Snow x Snow, asymmetric inner/outer arm lanes in the pair frame.
     // The lower arms respond after the higher pair has cleared the shoulders.
-    function cuddle(f: ActorPose, j: Slot) {
+    function cuddle(f: BodyPose, j: Slot) {
       const basis = yaw(h.dir + (j ? PI : 0)),
         k = j ? h.upper : h.lower,
         r = j ? h.wrap : h.response;
@@ -191,7 +191,7 @@ export function standingEmbrace(s: WorldFrame, [me, self]: BodyPoses, close: Emb
   }
 }
 
-export function fixtureLayer(s: WorldFrame, self: ActorPose): void {
+export function fixtureLayer(s: WorldFrame, self: BodyPose): void {
   // Short, local gestures at a fixture, never a second service action.
   const work = s.residentWork;
   if (

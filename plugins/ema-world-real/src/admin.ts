@@ -1,39 +1,22 @@
 import { Hono } from "hono";
-import type { RealityBroker } from "./broker.js";
+import { cities } from "./sources.js";
 
-export const prefix = "/api/plugins/@penguinharness/ema-world-real";
-// Registered on Penguin's user-authenticated route, never on the EMA router.
-export function ownerRoutes(broker: RealityBroker) {
+// The user can look up city centres here. Only Penguin can save a choice.
+export function ownerRoutes(get: typeof fetch = fetch) {
   const app = new Hono();
-  app.all("*", async (c) => {
+  app.post("/search", async (c) => {
     const req = c.req.raw;
-    const path = c.req.path.startsWith(prefix) ? c.req.path.slice(prefix.length) : c.req.path;
     c.header("Cache-Control", "no-store");
-    if (
-      req.headers.get("sec-fetch-site") === "cross-site" ||
-      req.headers.get("x-ema-reality") !== "owner"
-    )
+    if (req.headers.get("sec-fetch-site") === "cross-site" || req.headers.get("x-ema-reality") !== "owner")
       return c.json({ error: "forbidden" }, 403);
-    if (path === "/state" && req.method === "GET") return c.json(broker.owner());
-    if (req.method !== "POST" || req.headers.get("content-type") !== "application/json")
+    if (req.headers.get("content-type") !== "application/json")
       return c.json({ error: "method" }, 405);
     try {
       const text = await req.text();
       if (text.length > 2048) return c.json({ error: "too large" }, 413);
-      const x = JSON.parse(text);
-      if (path === "/configure") return c.json(broker.configure(x));
-      if (path === "/search") return c.json({ cities: await broker.search(x.city) });
-      return c.json({ error: "not found" }, 404);
+      return c.json({ cities: await cities(JSON.parse(text).city, get) });
     } catch {
-      return c.json(
-        {
-          error:
-            path === "/search"
-              ? "城市查询失败，请检查网络或改用手动输入。"
-              : "未生效，请检查配置。",
-        },
-        400,
-      );
+      return c.json({ error: "城市查询失败，请检查网络或改用手动输入。" }, 400);
     }
   });
   return app;

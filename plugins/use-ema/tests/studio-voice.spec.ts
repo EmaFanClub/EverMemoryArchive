@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ACTOR_STORE_FILE, ActorStore } from "@prism-shadow/ema-actor/store.js";
+import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
+import { ACTOR_STORE_FILE, ActorReader } from "@prism-shadow/ema-transcript/reader.js";
 import { MiniMaxTtsSynthesizer, DEFAULT_MINIMAX_TTS_MODEL } from "@prism-shadow/ema-cognition/senses/index.js";
-import type { PersonaChatMessage } from "../src/services/chat-session.js";
-import { voiceDelivery } from "../src/services/delivery.js";
+import type { PersonaChatMessage } from "@prism-shadow/ema-actor/chat.js";
+import { voiceDelivery } from "@prism-shadow/ema-penguin/voice.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 const dirs: string[] = [];
 afterEach(() => {
@@ -36,7 +37,7 @@ function fixture() {
       { personaId: id, agentId: id, title: "", updatedAt: base.at, messages: [] },
       chat => {
         chat.messages.push(...messages);
-        return true;
+        return "write";
       },
     );
   const calls: Record<string, any>[] = [];
@@ -68,12 +69,10 @@ function fixture() {
     personasDir,
     getTtsSynthesizer: () => (mode === "off" ? null : tts),
   });
-  const route = "/api/plugins/@penguinharness/use-ema/persona/voice";
-  const select = (patch: Record<string, unknown> = {}, contentType = "application/json") =>
-    app.request(route, {
-      method: "POST",
-      headers: { "content-type": contentType },
-      body: JSON.stringify({ id, messageId: "one", ...patch }),
+  const route = `/api/plugins/@penguinharness/use-ema/personas/${id}/messages`;
+  const select = (body: object = {}, contentType = "application/json", messageId = "one") =>
+    app.request(`${route}/${messageId}/playback`, {
+      method: "POST", headers: { "content-type": contentType }, body: JSON.stringify(body),
     });
   return {
     app,
@@ -102,7 +101,7 @@ describe("Studio voice, without an actor or QQ", () => {
     const { select, save, base, calls, file } = fixture();
     save([base]);
     const original = readFileSync(file);
-    const readAll = vi.spyOn(ActorStore.prototype, "read");
+    const readAll = vi.spyOn(ActorReader.prototype, "read");
     const r = await select();
     expect(r.status).toBe(200);
     expect(readAll).not.toHaveBeenCalled();
@@ -167,9 +166,9 @@ describe("Studio voice, without an actor or QQ", () => {
       { messageId: 0 },
     ])
       expect((await select(patch)).status).toBe(400);
-    expect((await select({ messageId: "gone" })).status).toBe(404);
+    expect((await select({}, "application/json", "gone")).status).toBe(404);
     expect((await select({}, "text/plain")).status).toBe(415);
-    expect((await app.request(route)).status).toBe(405);
+    expect((await app.request(route + "/one/playback")).status).toBe(404);
     expect(calls).toHaveLength(0);
   });
   it("rejects private-only, malformed or overlong text instead of silently truncating", async () => {

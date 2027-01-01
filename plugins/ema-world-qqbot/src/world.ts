@@ -9,11 +9,10 @@
  */
 
 import { EventEmitter } from "node:events";
-import { resolveQQBotAppSecret } from "./config.js";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import {
-  EmaWorld, type Disposable, type EmaActor, type EmaAttachment, type EmaCtx, type ContextSink,
+  EmaWorld, type Disposable, type WorldCaller, type EmaAttachment, type EmaCtx, type ContextSink,
   type EmaInput, type Id, type SqliteWorldStore, type StoredObserverFace,
 } from "@prism-shadow/ema-world";
 import type { EmaTtsEmotion, EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/types.js";
@@ -61,8 +60,8 @@ const PASSIVE_MAX_REPLIES_PER_MSG = 5;
 export class QQBotWorld extends EmaWorld {
   config: QQBotWorldConfig;
   readonly store: SqliteWorldStore;
-  private auth: QQBotTokenManager | null;
-  private rest: QQBotRestClient | null;
+  private readonly auth: QQBotTokenManager | null;
+  private readonly rest: QQBotRestClient | null;
   private readonly webSocketFactory?: (url: string) => WebSocket;
   private readonly importedPersonas: readonly string[];
   private readonly exposeRouterWebhook: boolean;
@@ -86,7 +85,6 @@ export class QQBotWorld extends EmaWorld {
   private lastInboundSummary: string | null = null;
   private lastInboundAt: number | null = null;
   private lastUnhandledEventType: string | null = null;
-  private readyWaiters: Array<(result: { ready: boolean; error?: string }) => void> = [];
   private warnedNoObserverAtStartup = false;
   private warnedNoObserverOnFace = false;
 
@@ -103,7 +101,7 @@ export class QQBotWorld extends EmaWorld {
     this.ttsSynthesizer = options.ttsSynthesizer ?? null;
     this.getTtsSynthesizerFn = options.getTtsSynthesizer;
 
-    const secret = this.tryResolveSecret();
+    const secret = this.config.appSecret?.trim();
     this.auth =
       options.auth ??
       (this.config.appId && secret
@@ -135,14 +133,6 @@ export class QQBotWorld extends EmaWorld {
       },
     });
     this.wsObserver = this.observerBridge.wsObserver;
-  }
-
-  private tryResolveSecret(): string {
-    try {
-      return resolveQQBotAppSecret(this.config);
-    } catch {
-      return "";
-    }
   }
 
   private resolveTtsSynthesizer(): EmaTtsSynthesizer | null {
@@ -267,8 +257,7 @@ export class QQBotWorld extends EmaWorld {
       refreshObserverFacesFromWs: (opts) => this.refreshObserverFacesFromWs(opts),
       replyToChannel: (ch, text, opts) => this.replyToChannel(ch, text, opts),
       recallMessage: (ch, msgId) => this.recallMessage(ch, msgId),
-      probeConnection: (override) => this.probeConnection(override),
-      reconfigureAndWait: (next, ms) => this.reconfigureAndWait(next, ms),
+      probeConnection: () => this.probeConnection(),
       handleWebhookRequest: (h, body) => this.handleWebhookRequest(h, body),
     });
 
@@ -299,7 +288,7 @@ export class QQBotWorld extends EmaWorld {
     };
   }
 
-  interact(ctx: EmaCtx, _actor: EmaActor, id: Id, ...args: unknown[]): Disposable {
+  interact(ctx: EmaCtx, _caller: WorldCaller, id: Id, ...args: unknown[]): Disposable {
     const content = typeof args[0] === "string" ? args[0] : "";
     if (content) {
       void this.replyToChannel(id, content).catch(() => {});
@@ -397,13 +386,6 @@ export class QQBotWorld extends EmaWorld {
     };
   }
 
-  private settleReadyWaiters(result: { ready: boolean; error?: string }): void {
-    const waiters = this.readyWaiters.splice(0, this.readyWaiters.length);
-    for (const resolve of waiters) {
-      resolve(result);
-    }
-  }
-
   private startGateway(): void {
     if (!this.auth || !this.rest) return;
     if (this.gateway) {
@@ -416,22 +398,11 @@ export class QQBotWorld extends EmaWorld {
       webSocketFactory: this.webSocketFactory,
       now: this.now,
       onStateChange: (state) => {
-        if (state === "ready") {
-          this.lastError = null;
-          this.settleReadyWaiters({ ready: true });
-        } else if (state === "closed") {
-          this.settleReadyWaiters({
-            ready: false,
-            error: this.lastError || "WebSocket 连接已关闭",
-          });
-        }
+        if (state === "ready") this.lastError = null;
       },
       onError: (err) => {
         this.lastError = formatFriendlyQQBotError(err);
         this.onError?.(err);
-        if (this.gateway?.state === "closed") {
-          this.settleReadyWaiters({ ready: false, error: this.lastError });
-        }
       },
       onEvent: async (env) => {
         await this.handleInboundEvent(env);
@@ -440,138 +411,23 @@ export class QQBotWorld extends EmaWorld {
     void this.gateway.connect();
   }
 
-  async probeConnection(
-    override: Partial<QQBotWorldConfig> = {},
-  ): Promise<{ ok: boolean; gatewayUrl?: string; error?: string }> {
-    const candidate: QQBotWorldConfig = {
-      ...this.config,
-      ...override,
-      appId: typeof override.appId === "string" ? override.appId.trim() : this.config.appId,
-      sandbox: override.sandbox !== undefined ? Boolean(override.sandbox) : this.config.sandbox,
-    };
-    let secret = "";
+  async probeConnection(): Promise<{ ok: boolean; gatewayUrl?: string; error?: string }> {
+    if (!this.config.appId || !this.config.appSecret?.trim() || !this.auth || !this.rest)
+      return { ok: false, error: "请在 Penguin 的 QQ 机器人插件设置中填写 AppID 和 AppSecret。" };
     try {
-      secret = resolveQQBotAppSecret(candidate);
-    } catch (err) {
-      return { ok: false, error: formatFriendlyQQBotError(err) };
-    }
-    if (!candidate.appId || !secret) {
-      return { ok: false, error: "请填写完整的 AppID 和 AppSecret。" };
-    }
-    try {
-      const auth =
-        !override.appId && !override.appSecret && !override.appSecretFile && this.auth
-          ? this.auth
-          : createQQBotTokenManager({ appId: candidate.appId, appSecret: secret });
-      const rest =
-        !override.appId &&
-        !override.appSecret &&
-        !override.appSecretFile &&
-        override.sandbox === undefined &&
-        this.rest
-          ? this.rest
-          : createQQBotRestClient({ auth, sandbox: candidate.sandbox });
-      await auth.getAccessToken();
-      const gatewayUrl = await rest.getGatewayUrl();
+      await this.auth.getAccessToken();
+      const gatewayUrl = await this.rest.getGatewayUrl();
       return { ok: true, gatewayUrl };
     } catch (err) {
       return { ok: false, error: formatFriendlyQQBotError(err) };
     }
   }
 
-  reconfigure(next: Partial<QQBotWorldConfig>): void {
-    const prevSecret = this.tryResolveSecret();
-    const nextConfig: QQBotWorldConfig = {
-      ...this.config,
-      ...next,
-      ...(typeof next.appSecret === "string" && next.appSecret.trim() && next.appSecretFile === undefined
-        ? { appSecretFile: undefined }
-        : {}),
-      appId: typeof next.appId === "string" ? next.appId.trim() : this.config.appId,
-      transport: next.transport ?? this.config.transport,
-      sandbox: next.sandbox !== undefined ? Boolean(next.sandbox) : this.config.sandbox,
-      defaultPersona:
-        next.defaultPersona !== undefined ? next.defaultPersona : this.config.defaultPersona,
-    };
-    let nextSecret = "";
-    try {
-      nextSecret = resolveQQBotAppSecret(nextConfig);
-    } catch {
-      nextSecret = "";
-    }
-
-    const transportChanged =
-      nextConfig.appId !== this.config.appId ||
-      nextSecret !== prevSecret ||
-      nextConfig.transport !== this.config.transport ||
-      nextConfig.sandbox !== this.config.sandbox;
-
-    this.config = nextConfig;
-    this.lastDispatchError = null;
-
-    if (!transportChanged && this.gateway && this.gateway.state === "ready") {
-      return;
-    }
-
-    this.settleReadyWaiters({ ready: false, error: "reconfigured" });
-    if (this.gateway) {
-      this.gateway.close();
-      this.gateway = null;
-    }
-    this.lastError = null;
-
-    this.auth =
-      this.config.appId && nextSecret
-        ? createQQBotTokenManager({ appId: this.config.appId, appSecret: nextSecret })
-        : null;
-    this.rest = this.auth
-      ? createQQBotRestClient({ auth: this.auth, sandbox: this.config.sandbox })
-      : null;
-
-    if (this.ctx && this.config.transport === "websocket" && this.auth && this.rest) {
-      this.startGateway();
-    }
-  }
-
-  async reconfigureAndWait(
-    next: Partial<QQBotWorldConfig>,
-    timeoutMs = 6_000,
-  ): Promise<{ ok: boolean; ready: boolean; error?: string }> {
-    this.reconfigure(next);
-    if (this.config.transport !== "websocket" || !this.gateway) {
-      return { ok: true, ready: false };
-    }
-    if (this.gateway.state === "ready") {
-      return { ok: true, ready: true };
-    }
-    if (timeoutMs <= 0) {
-      return { ok: true, ready: false };
-    }
-
-    return await new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        const idx = this.readyWaiters.indexOf(onSettled);
-        if (idx >= 0) this.readyWaiters.splice(idx, 1);
-        resolve({
-          ok: !this.lastError,
-          ready: this.gateway?.state === "ready",
-          error: this.lastError ?? undefined,
-        });
-      }, timeoutMs);
-
-      const onSettled = (res: { ready: boolean; error?: string }) => {
-        clearTimeout(timer);
-        resolve({ ok: res.ready, ready: res.ready, error: res.error });
-      };
-      this.readyWaiters.push(onSettled);
-    });
-  }
-
   async handleWebhookRequest(
     headers: Headers | undefined,
     rawBody: string | Uint8Array,
   ): Promise<Response> {
-    const secret = this.tryResolveSecret();
+    const secret = this.config.appSecret?.trim();
     if (!secret) {
       return new Response(JSON.stringify({ error: "QQ Bot appSecret is not configured." }), {
         status: 503,

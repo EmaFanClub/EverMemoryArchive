@@ -1,3 +1,5 @@
+import { mkdtempDisposableSync } from "node:fs";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -98,7 +100,8 @@ describe("BilibiliWorld Dual-Track Budget Gate & Watch/Listen Senses", () => {
   });
 
   it("gates BilibiliWorld listen/watch actions with graceful L1 fallback, caching, and dual-track spend recording", async () => {
-    const ledger = new EmaBudgetLedger(":memory:");
+    using dir = mkdtempDisposableSync(join(tmpdir(), "ema-bili-budget-"));
+    using ledger = new EmaBudgetLedger(join(dir.path, "budget.sqlite"));
     let policy: EmaBudgetPolicyConfig = {
       ...DEFAULT_BUDGET_POLICY,
       mode: "allowance",
@@ -111,7 +114,7 @@ describe("BilibiliWorld Dual-Track Budget Gate & Watch/Listen Senses", () => {
     let listenCalls = 0;
     let inspectCalls = 0;
     world.attachBudgetRuntime({
-      getLedger: () => ledger,
+      openLedger: () => new EmaBudgetLedger(ledger.dbPath),
       getPolicy: () => policy,
       videoWatcher: async () => {
         throw new Error("Watch should be blocked by text-only policy");
@@ -233,6 +236,5 @@ describe("BilibiliWorld Dual-Track Budget Gate & Watch/Listen Senses", () => {
     expect(ledger.getSummary(policy).leisure.todayUsd).toBe(summary.leisure.todayUsd);
 
     handle.dispose();
-    ledger.close();
   });
 });

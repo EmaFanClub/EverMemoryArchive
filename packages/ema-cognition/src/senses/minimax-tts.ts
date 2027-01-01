@@ -13,9 +13,7 @@
  *   process-wide bounded concurrency/queue gate across config hot-reloads.
  */
 
-import fs from "node:fs";
 import { publicSpeech } from "@prism-shadow/ema-action/public-speech.js";
-import path from "node:path";
 import { DEFAULT_MINIMAX_TTS_MAX_CHARS } from "./config.js";
 import { encodePcmToSilk, MAX_SILK_DURATION_SEC, QQ_VOICE_MAX_BYTES } from "./silk.js";
 import type {
@@ -32,7 +30,6 @@ export const DEFAULT_MINIMAX_T2A_URL = "https://api.minimax.cn/v1/t2a_v2";
 export const DEFAULT_MINIMAX_TTS_TIMEOUT_MS = 25_000;
 
 const MAX_RAW_SANITIZE_BYTES = 16 * 1024;
-const MAX_API_KEY_FILE_BYTES = 16 * 1024;
 const MAX_MINIMAX_RESPONSE_BYTES = 12 * 1024 * 1024; // Fits 60s 24kHz PCM hex (~5.76 MB) + JSON wrapper
 const MAX_PCM_24K_HEX_CHARS = 24_000 * 2 * MAX_SILK_DURATION_SEC * 2; // 5,760,000 hex chars
 const MAX_MP3_HEX_CHARS = QQ_VOICE_MAX_BYTES * 2;
@@ -200,84 +197,6 @@ export function sanitizeTextForMiniMaxTts(
   return truncateTokenSafe(text, maxChars, allowOfficialTags);
 }
 
-/**
- * Resolves the MiniMax API key from `apiKeyFile` (regular file <= 16 KiB, raw token or `.env`
- * lines with `MINIMAX_API_KEY` / `MINIMAX_PLAN_KEY`) or direct `apiKey`.
- * Never includes the file path or secret contents in thrown error messages.
- */
-export function resolveMiniMaxTtsApiKey(
-  cfg: Pick<EmaTtsConfig, "apiKey" | "apiKeyFile">,
-): string {
-  if (cfg.apiKeyFile) {
-    const resolved = path.resolve(cfg.apiKeyFile);
-    let fd: number | null = null;
-    try {
-      const flags =
-        fs.constants.O_RDONLY |
-        ((fs.constants as Record<string, number>).O_NOFOLLOW ?? 0) |
-        ((fs.constants as Record<string, number>).O_NONBLOCK ?? 0);
-      fd = fs.openSync(resolved, flags);
-      const st = fs.fstatSync(fd);
-      if (!st.isFile()) {
-        throw new Error("[EMA TTS Config Panic] api_key_file must be a regular file.");
-      }
-      if (st.size > MAX_API_KEY_FILE_BYTES) {
-        throw new Error("[EMA TTS Config Panic] api_key_file exceeds 16 KiB limit.");
-      }
-      const chunks: Buffer[] = [];
-      let total = 0;
-      const buf = Buffer.alloc(4096);
-      while (true) {
-        const n = fs.readSync(fd, buf, 0, buf.length, null);
-        if (n === 0) break;
-        total += n;
-        if (total > MAX_API_KEY_FILE_BYTES) {
-          throw new Error("[EMA TTS Config Panic] api_key_file exceeds 16 KiB limit.");
-        }
-        chunks.push(Buffer.from(buf.subarray(0, n)));
-      }
-      const raw = Buffer.concat(chunks, total).toString("utf8");
-      const lines = raw
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => l && !l.startsWith("#"));
-      const kv = new Map<string, string>();
-      for (const line of lines) {
-        const eq = line.indexOf("=");
-        if (eq > 0) {
-          const k = line.slice(0, eq).trim().replace(/^export\s+/, "");
-          let v = line.slice(eq + 1).trim();
-          if (
-            (v.startsWith('"') && v.endsWith('"')) ||
-            (v.startsWith("'") && v.endsWith("'"))
-          ) {
-            v = v.slice(1, -1);
-          }
-          if (v) kv.set(k, v);
-        }
-      }
-      if (kv.size > 0) {
-        return (kv.get("MINIMAX_API_KEY") || kv.get("MINIMAX_PLAN_KEY") || "").trim();
-      }
-      return (lines[0] || "").trim();
-    } catch (err) {
-      if (err instanceof Error && err.message.startsWith("[EMA TTS Config Panic]")) {
-        throw err;
-      }
-      throw new Error("[EMA TTS Config Panic] Unable to read senses.tts.api_key_file.");
-    } finally {
-      if (fd !== null) {
-        try {
-          fs.closeSync(fd);
-        } catch {
-          // Ignore close error
-        }
-      }
-    }
-  }
-  return (cfg.apiKey || "").trim();
-}
-
 function validateOfficialMiniMaxEndpoint(rawUrl: string): string {
   let parsed: URL;
   try {
@@ -367,7 +286,6 @@ export class MiniMaxTtsSynthesizer implements EmaTtsSynthesizer {
   private readonly endpointUrl: string;
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
-  private readonly cachedHasKey: boolean;
 
   constructor(options: MiniMaxTtsSynthesizerOptions) {
     this.config = options.config;
@@ -376,23 +294,18 @@ export class MiniMaxTtsSynthesizer implements EmaTtsSynthesizer {
     );
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_MINIMAX_TTS_TIMEOUT_MS;
-    this.cachedHasKey = Boolean(this.tryResolveKey());
-  }
-
-  private tryResolveKey(): string {
-    try {
-      return resolveMiniMaxTtsApiKey(this.config);
-    } catch {
-      return "";
-    }
   }
 
   get canSelectVoice(): boolean {
-    return this.cachedHasKey;
+    return Boolean(this.config.apiKey?.trim());
+  }
+
+  acceptsVoiceId(value: string): boolean {
+    return value !== this.config.apiKey;
   }
 
   get isConfigured(): boolean {
-    return Boolean(this.cachedHasKey && this.config.voiceId.trim());
+    return Boolean(this.canSelectVoice && this.config.voiceId.trim());
   }
 
   getPublicStatus(): EmaTtsPublicStatus {
@@ -412,7 +325,7 @@ export class MiniMaxTtsSynthesizer implements EmaTtsSynthesizer {
 
   async synthesize(req: EmaTtsSynthesizeRequest): Promise<EmaTtsSynthesizeResult> {
     // Pure local validation BEFORE acquiring a TTS concurrency slot or calling network!
-    const apiKey = resolveMiniMaxTtsApiKey(this.config);
+    const apiKey = this.config.apiKey?.trim();
     if (!apiKey) {
       throw new Error("[EMA MiniMax TTS] API key is not configured (tts_unconfigured).");
     }

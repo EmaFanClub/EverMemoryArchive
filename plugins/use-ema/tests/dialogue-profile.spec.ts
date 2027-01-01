@@ -6,10 +6,9 @@ import { EmaPersonalMemoStore } from "@prism-shadow/ema-action/notebook.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
 import {
-  syncCompanionAgentState, ACTOR_MEMORY_MARKER, NATIVE_DIALOGUE_MARKER,
+  syncCompanionAgentState, readActorIdentity, ACTOR_MEMORY_MARKER, NATIVE_DIALOGUE_MARKER,
+  computeAgentsStylePrefixHash, refreshDialoguePrefix,
 } from "@prism-shadow/ema-persona/sync.js";
-import { refreshDialoguePrefix } from "../src/services/persona-sync.js";
-import { computeAgentsStylePrefixHash } from "../src/services/world-dispatch.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -235,13 +234,11 @@ describe("Live dialogue projection", () => {
     expect(memory).toBe(lines(["# 我的角色", "## 7. 情景记忆索引", ACTOR_MEMORY_MARKER, "我的经历", "我的约定"]));
     expect(next).toContain("  我的称呼\r\n");
     expect(next).toContain("max_turns: 5");
-    const skill = readFileSync(join(path, "..", "skills", "ema-world", "SKILL.md"), "utf8");
-    for (const body of [next, skill]) {
-      expect(body.match(/mcp__ema__\w+\(\{[^}]+\}\)/g)).toEqual([
-        "mcp__ema__post({to, messages})", "mcp__ema__act({here})", "mcp__ema__recall({from, query})",
-      ]);
-      expect(body).not.toMatch(/\b(?:via|delivery|focus)\b/);
-    }
+    expect(next.match(/mcp__ema__\w+\(\{[^}]+\}\)/g)).toEqual([
+      "mcp__ema__post({to, messages})", "mcp__ema__act({here})", "mcp__ema__recall({from, query})",
+    ]);
+    expect(next).not.toMatch(/\b(?:via|delivery|focus)\b/);
+    expect(existsSync(join(path, "..", "skills", "ema-world", "SKILL.md"))).toBe(false);
     refresh();
     expect(readFileSync(yaml, "utf8")).toBe(next);
     expect(readFileSync(path, "utf8")).toBe(memory);
@@ -252,6 +249,14 @@ describe("Live dialogue projection", () => {
     refresh();
     expect(readFileSync(yaml, "utf8")).toBe(personal);
     expect(readFileSync(path, "utf8")).toBe(custom);
+  });
+  it("does not truncate a handwritten identity at an ordinary numbered heading", () => {
+    const { dir } = setup(), path = join(dir, "AGENTS.md");
+    writeFileSync(path, "自定义身份\n## 7. 舞台\n保留这句话");
+    const before = computeAgentsStylePrefixHash(path);
+    expect(readActorIdentity(dir)).toContain("保留这句话");
+    writeFileSync(path, "自定义身份\n## 7. 舞台\n换成另一句话");
+    expect(computeAgentsStylePrefixHash(path)).not.toBe(before);
   });
   it("does not recognize other YAML fields or quoted setup text as the default role", () => {
     const { dir, path, cfg } = setup();

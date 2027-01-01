@@ -32,12 +32,11 @@ export function ownerApi(pathname, request = fetch) {
       if (!id) return null;
       if (!choices.has(id)) throw Error("请重新选择 EMA");
       const name=choices.get(id);
-      const receipt=async(turnId,signal,data,onMotion)=>{
-        const path="persona/chat/receipt"+(data.op==="send"?"?stream=1":"");
-        const r=await call(path,{
-          method:"POST",signal,headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({id,projectId,turnId,...data}),
-        },turnId,onMotion);
+      const receipt=async(turnId,signal,message,room,onMotion)=>{
+        const path=`personas/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}`;
+        const r=await call(path+(message?"?stream=1":"?projectId="+encodeURIComponent(projectId)),message?{
+          method:"PUT",signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({projectId,message,room}),
+        }:{method:"GET",signal},turnId,onMotion);
         if (r?.version!==1 || r.turnId!==turnId) throw Error("未确认本轮回复");
         if (r.state==="done" && (typeof r.say!=="string" || r.say.length>6000)) throw Error("无效回复");
         return r;
@@ -48,7 +47,7 @@ export function ownerApi(pathname, request = fetch) {
       return Object.freeze({ id,name,share,
         async status(turnId,signal) {
           if (!turnId || turnId!==outstanding) return {ok:false,reason:"unavailable"};
-          const r=await receipt(turnId,signal,{op:"status"}).catch(()=>null);
+          const r=await receipt(turnId,signal).catch(()=>null);
           if (turnId!==outstanding) return {ok:false,reason:"unavailable"};
           if (r?.state==="working") return {ok:false,reason:"working"};
           outstanding=undefined;
@@ -63,8 +62,7 @@ export function ownerApi(pathname, request = fetch) {
           // Sharing grants a scene, not a different conversation or receipt.
           const room=share ? scene : undefined;
           outstanding=turnId;
-          const {state,say,motion,recovered}=await receipt(turnId,signal,
-            {op:"send",message:message.trim(),room},room ? onMotion : undefined);
+          const {state,say,motion,recovered}=await receipt(turnId,signal,message.trim(),room,room ? onMotion : undefined);
           if (state!=="done") throw Error("未确认本轮回复");
           if (outstanding===turnId) outstanding=undefined;
           if (recovered) return {say,recovered:true};

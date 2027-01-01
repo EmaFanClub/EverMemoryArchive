@@ -1,9 +1,6 @@
 * {
   box-sizing: border-box;
 }
-[hidden] {
-  display: none !important;
-}
 :root {
   font:
     15px/1.65 system-ui,
@@ -79,8 +76,7 @@ header small {
   font-size: 14px;
 }
 #sky b {
-  font: 450 59px/1.28 system-ui;
-  font-variant-numeric: tabular-nums;
+  font: 550 36px/1.28 system-ui;
   letter-spacing: -0.035em;
 }
 .grid {
@@ -101,13 +97,12 @@ h2 {
   letter-spacing: 0.045em;
   margin-bottom: 10px;
 }
-h2 span {
-  font-weight: 500;
+p + h2 {
+  margin-top: 22px;
 }
 p,
 small,
-footer,
-#saved {
+footer {
   font-size: 13px;
   color: #55706a;
 }
@@ -126,7 +121,6 @@ label {
   color: #38534e;
 }
 input,
-select,
 button {
   font: inherit;
   font-size: 14px;
@@ -138,8 +132,7 @@ button {
   background: #fbfcfa;
   min-height: 40px;
 }
-input,
-select {
+input {
   width: 100%;
 }
 button {
@@ -164,17 +157,17 @@ button.strong:hover {
   background: #15504b;
 }
 button:focus-visible,
-input:focus-visible,
-select:focus-visible {
+input:focus-visible {
   outline: 3px solid #80c7ac;
   outline-offset: 2px;
 }
-.row label {
-  flex: 1;
-  margin-top: 0;
+#results {
+  padding-left: 20px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
 }
-form > .row {
-  margin-top: 16px;
+#results li + li {
+  margin-top: 8px;
 }
 #warning {
   color: #a14c32;
@@ -209,6 +202,6 @@ footer {
     padding: 17px;
   }
   #sky b {
-    font-size: 48px;
+    font-size: 26px;
   }
 }

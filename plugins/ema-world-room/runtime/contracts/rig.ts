@@ -8,8 +8,8 @@ import type {
   Vector3,
   Quaternion,
 } from "three";
-import type { Pair } from "./actor.ts";
-import type { ActorPose } from "./pose.ts";
+import type { Pair } from "./body.ts";
+import type { BodyPose } from "./pose.ts";
 
 // Adapter to the existing Snow decoder. The runtime consumes handles only;
 // source files and decoded assets do not belong to the simulation contract.
@@ -33,7 +33,7 @@ export interface Character {
 export interface SkeletonDriver {
   grips: ReturnType<typeof import("../rig/grip.ts").gripProfile>[];
   pos(joint: string): Vector3;
-  draw(pose: ActorPose, now: number): void;
+  draw(pose: BodyPose, now: number): void;
 }
 export interface RigPair {
   actors: Pair<Character>;

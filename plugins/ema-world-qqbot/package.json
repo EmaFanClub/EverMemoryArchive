@@ -34,10 +34,10 @@
     "aliases": [
       "qq"
     ],
-    "usage": "[setup|status|send] [options]",
+    "usage": "[status|send] [options]",
     "summary": {
-      "en": "Configure or inspect QQ; send through the running World adapter",
-      "zh": "配置或查看 QQ，通过运行中的世界发送消息"
+      "en": "Inspect QQ or send through the running World adapter",
+      "zh": "查看 QQ 状态，或通过运行中的世界发送消息"
     }
   },
   "bin": {
@@ -68,6 +68,7 @@
   },
   "devDependencies": {
     "@prism-shadow/ema-action": "workspace:*",
+    "@prism-shadow/ema-actor": "workspace:*",
     "@prism-shadow/ema-cognition": "workspace:*",
     "@prism-shadow/ema-core": "workspace:*",
     "@prism-shadow/ema-penguin": "workspace:*",

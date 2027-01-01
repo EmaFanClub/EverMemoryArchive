@@ -36,33 +36,7 @@ describe("EMA Cross-Platform Dual-Whitelist Sandbox Engine", () => {
       stringifyToml({
         app_data_dir: tmpAppDataDir,
         personas_dir: path.join(tmpDir, "personas"),
-        world: {
-          host: "127.0.0.1",
-          port: 17480,
-          url: "http://127.0.0.1:17480",
-          data_dir: worldsDir,
-          web: {
-            db_path: path.join(worldsDir, "web-world.sqlite"),
-            initial_sessions: ["default"],
-          },
-          qq: {
-            db_path: path.join(worldsDir, "qq-world.sqlite"),
-            self_id: "1000000001",
-            gateway_url: "http://localhost:13000",
-            groups: ["2000000001"],
-            private_users: ["3000000001"],
-          },
-          bilibili: {
-            db_path: path.join(worldsDir, "bilibili-world.sqlite"),
-            rooms: ["123456"],
-            video_targets: ["video:BV1xx411c7mD"],
-            dm_targets: ["3000000001"],
-          },
-          channel: {
-            db_path: path.join(worldsDir, "channel-world.sqlite"),
-            channels: ["ch_ema_minimal_test", "default_channel"],
-          },
-        },
+        world: { data_dir: worldsDir },
         sandbox: {
           owner: "rei",
           allowed_bins: [
@@ -90,10 +64,6 @@ name = "大肥鱼"
 owner = "rei"
 
 [world]
-url = "http://127.0.0.1:17480"
-
-[world.web]
-channel_id = "web:chatroom:default"
 
 [sandbox]
 owner_approved_bins = []

@@ -5,6 +5,7 @@ import {chmodSync,existsSync,lstatSync,mkdirSync,readFileSync,
   symlinkSync,unlinkSync} from "node:fs";
 import {randomUUID} from "node:crypto";
 import {join} from "node:path";
+import { Observer } from "@prism-shadow/ema-actor/observation.js";
 import { fixtureHome, save } from "./fixture.mjs";
 import {withRoom} from "./presence-fixture.mjs";
 import { installation, privateGrant } from "../resident/identity.ts";
@@ -181,6 +182,7 @@ test("a granted reader sees committed rows only; a busy archive never blocks the
   assert.ok(!existsSync(join(home,"trajectory.sqlite")));
 
   const l={...host(home),binding:access};
+  l.observer=new Observer(l);
   l.memory=notebook(l);
   const j=new Journal(home,now);
   assert.ok(j.witnessed({action:"read_with",status:"completed",at:now}));

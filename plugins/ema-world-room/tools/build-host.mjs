@@ -37,10 +37,11 @@ export async function buildHost(target) {
   for (const [name, {imports}] of Object.entries(metafile.inputs)) {
     // Keep real package boundaries for runtime ESM and the owner's shelf build.
     // Copy only reached JavaScript and its original exports, never an entire dist.
-    const leaf = /^packages\/(ema-actor|ema-world|ema-action-motion)\/(dist\/[\w/-]+\.js)$/.exec(name);
+    const leaf = /^packages\/(ema-transcript|ema-world|ema-action-motion)\/(dist\/[\w/-]+\.js)$/.exec(name);
     if (leaf) {
       const [, id, file] = leaf;
-      if (imports.some(i => i.external && (name !== "packages/ema-actor/dist/store.js" || !i.path.startsWith("node:"))))
+      if ((id === "ema-transcript" && file !== "dist/reader.js") ||
+          imports.some(i => i.external && (id !== "ema-transcript" || i.path !== "node:path")))
         throw Error("Unexpected EMA dependency: " + name);
       const pkg = "node_modules/@prism-shadow/" + id + "/";
       if (!files.has(pkg + "package.json")) include(pkg + "package.json", join(root, "packages", id, "package.json"));
@@ -52,7 +53,7 @@ export async function buildHost(target) {
       include("node_modules/modern-tar/" + chunk, join(tar, chunk));
       continue;
     }
-    if (name==="plugins/use-ema/src/fork-ipc.ts" || name===room+"rig/style.json" || name===room+"client/tuning.json") { include(name); continue; }
+    if (name===room+"rig/style.json" || name===room+"client/tuning.json") { include(name); continue; }
     if (!/^plugins\/(?:ema-world-room\/runtime|ema-world-room-hd0\/src)\/[\w/.-]+\.(?:m?js|ts|css)$/.test(name))
       throw Error("Unapproved host input: " + name);
     include(name);

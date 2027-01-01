@@ -25,9 +25,21 @@ describe("@penguinharness/ema-world-web", () => {
       const store = SqliteWorldStore.open(path.join(tmpDir, "store.sqlite"), WORLD_ID);
       try {
         const instance = new EmaWorldWebPlugin();
-        expect(instance.world().moduleUrl).toMatch(/^file:/);
-        const world = createWorld({ config: cfg, store, dbPath });
+        const values = { initialSessions: ["atelier"] };
+        Object.assign(instance, {
+          pluginConfig: {
+            get(group: string) {
+              expect(group).toBe("ema-world-web");
+              return { ...values, unrelated: "not a World option" };
+            },
+          },
+        });
+        const source = instance.world();
+        expect(source.moduleUrl).toMatch(/^file:/);
+        expect(source.options).toEqual(values);
+        const world = createWorld({ config: cfg, options: source.options, store, dbPath });
         expect(world).toBeInstanceOf(WebWorld);
+        expect((world as WebWorld).listParts().map(part => part.id)).toEqual(["web:session:atelier"]);
         world.dispose?.();
       } finally {
         store.close();

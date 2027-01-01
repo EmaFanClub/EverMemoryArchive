@@ -1,20 +1,21 @@
 import { contact } from "../../ema-world-qqbot/src/contact.js";
-const local=(world:string)=>world==="qqbot"?{contact}:undefined;
+const qq = { contact: contact("example") };
+const local = (world: string) => world === "qqbot" ? qq : undefined;
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tmpdir } from "node:os";
 import { routePin } from "../../ema-world-qqbot/src/pin.ts";
 import { join } from "node:path";
+import { managedAt } from "./actor-tools.js";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { hash } from "node:crypto";
-import { startActor, type ActorPort } from "../src/services/actor-host.js";
+import { startActor, type ActorPort } from "@prism-shadow/ema-actor/host.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
-import { actorBinding } from "../src/services/actor-binding.js";
+import { actorBinding } from "@prism-shadow/ema-actor/binding.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput, ResponseAction } from "@prism-shadow/ema-world/interfaces.js";
 import { hd0 } from "./hd0.js";
-import { responseAccess } from "../src/services/inbox-receipts.js";
-import { readQQScreen } from "../src/services/qq-screen.js";
-import { contactFor } from "../src/services/shared-turn.js";
+import { readDeviceScreen, responseAccess } from "@prism-shadow/ema-actor/receipts.js";
+import { contactFor } from "@prism-shadow/ema-actor/shared-turn.js";
 
 const id = "offline", channel = "qqbot:group:groupLink";
 function config(personasDir:string) {
@@ -22,7 +23,7 @@ function config(personasDir:string) {
     personasDir,
     activities: { personas: { [id]: { world: "qqbot", channelId: channel, allowRouteDrift: false } } },
     world: { dataDir: ".", bindings: { qqbot: id }, sections: { qqbot: {
-      app_id: "example", default_persona: id, observer_bot_user_id: "202",
+      observer_bot_user_id: "202",
       observer_groups: ["group"], observer_group_map: { groupLink: "group" }, observer_user_map: { official: "101" },
     } } },
   } as unknown as EmaGlobalConfig;
@@ -60,7 +61,7 @@ async function managed(sleep=false){
   close=actor.close;
   let current:ActorPort|undefined=actor;
   const replace=(port?:ActorPort)=>{current=port;};
-  const actors={local,status:()=>({state:"online" as const}), space:()=>root,
+  const actors={local,status:()=>({state:"online" as const}), managed:managedAt(root),
     port:(name:string)=>name===id?current:undefined};
   const access=responseAccess(()=>({personaId:id,latestCfg:cfg}),dir,actors);
   const peer:EmaInput={id:"fake-input",world:"qqbot",partId:channel,
@@ -126,9 +127,9 @@ it("requires the same active device, grant and port throughout a QQ screen read"
   const page={world:"qqbot",channelId:channel,items:[]};
   const read=vi.fn(async (uri:string)=>uri.endsWith("/status")?live:page);
   const input={id,via:"phone",begin,pin:routePin(id,"example",channel,"group")};
-  const screen=()=>readQQScreen(()=>cfg,input,read,actors);
-  expect(await readQQScreen(()=>cfg,{...input,pin:"wrong"},read,actors)).toEqual({ok:false});
-  expect(await readQQScreen(()=>cfg,input,read)).toEqual({ok:false});
+  const screen=()=>readDeviceScreen("qqbot", ()=>cfg,input,read,actors);
+  expect(await readDeviceScreen("qqbot", ()=>cfg,{...input,pin:"wrong"},read,actors)).toEqual({ok:false});
+  expect(await readDeviceScreen("qqbot", ()=>cfg,input,read)).toEqual({ok:false});
   for(const port of [undefined,{...actor,source:"wrong"},{...actor,directory:"wrong"},
     {...actor,key:"wrong"},{...actor,body:()=>Object.assign({},actor.body(),{actor:"other"})}]){
     replace(port);
@@ -193,7 +194,7 @@ it("reads the bound QQ conversation only on the acknowledged physical device",as
   ];
   const live = { configured:true, gatewayState:"ready", defaultPersona:id, appId:"example" };
   const read = vi.fn(async (uri: string) => uri.endsWith("/status") ? live : { world: "qqbot", channelId: channel, items });
-  expect(await readQQScreen(()=>cfg, request, read, actors)).toEqual({
+  expect(await readDeviceScreen("qqbot", ()=>cfg, request, read, actors)).toEqual({
     ok: true, via: "computer", begin, rows: [
       { side: "peer", at: peer.timestamp, text: peer.content },
       { side: "self", at: own.timestamp, text: own.content },
@@ -201,9 +202,9 @@ it("reads the bound QQ conversation only on the acknowledged physical device",as
   });
   expect(read).toHaveBeenCalledTimes(2);
   expect(read.mock.calls[1][0]).toBe("/world/qqbot/channels/" + encodeURIComponent(channel) + "/items?limit=30");
-  expect(await readQQScreen(()=>cfg, { ...request, via: "phone" }, read, actors)).toEqual({ ok: false });
-  expect(await readQQScreen(()=>cfg, { ...request, begin: begin - 1 }, read, actors)).toEqual({ ok: false });
-  expect(await readQQScreen(()=>cfg, { ...request, channel }, read, actors)).toEqual({ ok: false });
+  expect(await readDeviceScreen("qqbot", ()=>cfg, { ...request, via: "phone" }, read, actors)).toEqual({ ok: false });
+  expect(await readDeviceScreen("qqbot", ()=>cfg, { ...request, begin: begin - 1 }, read, actors)).toEqual({ ok: false });
+  expect(await readDeviceScreen("qqbot", ()=>cfg, { ...request, channel }, read, actors)).toEqual({ ok: false });
   // A changed writer, pairing or expired device invalidates even fetched rows.
   for(const change of [()=>replace({...actor}),()=>pair(since+1),()=>unlinkSync(shared),
     ()=>vi.setSystemTime(device.until)]){
@@ -214,10 +215,10 @@ it("reads the bound QQ conversation only on the acknowledged physical device",as
       change();
       return {world:"qqbot",channelId:channel,items};
     });
-    expect(await readQQScreen(()=>cfg,request,itemsRead,actors)).toEqual({ok:false});
+    expect(await readDeviceScreen("qqbot", ()=>cfg,request,itemsRead,actors)).toEqual({ok:false});
     expect(itemsRead).toHaveBeenCalledTimes(2);
   }
-  expect(await readQQScreen(()=>cfg,request,read,actors)).toEqual({ok:false});
+  expect(await readDeviceScreen("qqbot", ()=>cfg,request,read,actors)).toEqual({ok:false});
   expect(read).toHaveBeenCalledTimes(2);
 });
 

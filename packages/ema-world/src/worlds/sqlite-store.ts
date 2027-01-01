@@ -620,21 +620,13 @@ export class SqliteWorldStore {
     aroundTimestamp: number;
     windowMs?: number;
     url?: string;
-  }): {
-    itemId: string;
-    channelId: string;
-    senderId: string;
-    senderName: string;
-    content: string;
-    createdAt: number;
-    targetPersona?: string;
-  } | null {
+  }): { itemId: string; channelId: string } | null {
     const windowMs = options.windowMs ?? 20_000;
     const minT = options.aroundTimestamp - windowMs;
     const maxT = options.aroundTimestamp + windowMs;
     const rows = this.db
       .prepare(
-        `SELECT item_id, channel_id, sender_id, sender_name, content, attachments_json, raw_meta_json, created_at
+        `SELECT item_id, channel_id, content, attachments_json, raw_meta_json
          FROM messages
          WHERE created_at BETWEEN ? AND ?
            AND sender_id != 'ema-bot'
@@ -658,16 +650,7 @@ export class SqliteWorldStore {
         if (row.attachments_json.includes(options.url)) continue;
       }
 
-      return {
-        itemId: String(row.item_id),
-        channelId: String(row.channel_id),
-        senderId: String(row.sender_id),
-        senderName: String(row.sender_name),
-        content,
-        createdAt: Number(row.created_at),
-        targetPersona:
-          typeof meta?.targetPersona === "string" ? meta.targetPersona : undefined,
-      };
+      return { itemId: String(row.item_id), channelId: String(row.channel_id) };
     }
     return null;
   }

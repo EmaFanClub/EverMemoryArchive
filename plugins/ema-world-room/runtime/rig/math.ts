@@ -1,4 +1,4 @@
-import type { Pair, Slot } from "../contracts/actor.ts";
+import type { Pair, Slot } from "../contracts/body.ts";
 import type { HandTarget, FootTarget } from "../contracts/pose.ts";
 import * as T from "three";
 

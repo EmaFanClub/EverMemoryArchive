@@ -25,9 +25,21 @@ describe("@penguinharness/ema-world-bilibili", () => {
       const store = SqliteWorldStore.open(path.join(tmpDir, "store.sqlite"), WORLD_ID);
       try {
         const instance = new EmaWorldBilibiliPlugin();
-        expect(instance.world().moduleUrl).toMatch(/^file:/);
-        const world = createWorld({ config: cfg, store, dbPath });
+        const values = { rooms: ["123"], videoTargets: ["BV1xx411c7mD"], dmTargets: ["456"] };
+        Object.assign(instance, {
+          pluginConfig: {
+            get(group: string) {
+              expect(group).toBe("ema-world-bilibili");
+              return { ...values, unrelated: "not a World option" };
+            },
+          },
+        });
+        const source = instance.world();
+        expect(source.moduleUrl).toMatch(/^file:/);
+        expect(source.options).toEqual(values);
+        const world = createWorld({ config: cfg, options: source.options, store, dbPath });
         expect(world).toBeInstanceOf(BilibiliWorld);
+        expect((world as BilibiliWorld).listParts().map(part => part.id)).toEqual(["room:123", "video:BV1xx411c7mD", "dm:456", "dynamic"]);
         world.dispose?.();
       } finally {
         store.close();

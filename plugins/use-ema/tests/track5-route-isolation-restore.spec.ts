@@ -9,7 +9,7 @@ import { EmaPersonalMemoStore } from "@prism-shadow/ema-action/notebook.js";
 import { appendColdArchiveRecord, readColdArchiveRecords } from "@prism-shadow/ema-memory/archive/store.js";
 import {
   exportFullActivityBackup, restoreFullActivityBackup,
-} from "../src/services/activity-archive.js";
+} from "@prism-shadow/ema-action/activity-archive.js";
 import { formatMemoryIndexMarkdown } from "@prism-shadow/ema-memory/memory-index.js";
 import {
   loadOrCreateCognitiveState, readCognitiveState, saveCognitiveState,
@@ -98,20 +98,17 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
     fs.writeFileSync(path.join(directory, "package.json"), JSON.stringify({ name: id }));
     const statePath = path.join(directory, "cognitive-state.json");
     const db = path.join(directory, "cold-archive.sqlite");
-    const get = (route: string) => handleWorkbenchRequest(
-      { method: "GET", path: route, query: { id, includeColdArchive: "true" } }, undefined, runtime,
+    const backup = () => handleWorkbenchRequest(
+      { method: "GET", path: `/personas/${id}/backup`, query: { includeColdArchive: "1" } }, undefined, runtime,
     );
-    const missing = await handleWorkbenchRequest(
-      { method: "POST", path: "/persona/archive/memory-edit", body: { id, sceneId: "s", action: "forget" } },
-      undefined, runtime,
-    );
-    expect(missing.status).toBe(404);
+    const remove = () => handleWorkbenchRequest({ method: "DELETE", path: `/personas/${id}/memory-index/s` }, undefined, runtime);
+    expect((await remove()).status).toBe(404);
     const legacy = JSON.stringify({
       companionName: "旧名", memoryIndex: [{ sceneId: "s", summary: "旧摘要" }],
       sessionTurnCursors: { PRIVATE_SESSION: 3 }, unknownField: "PRIVATE_EXTRA",
     });
     fs.writeFileSync(statePath, legacy);
-    const exported = await get("/persona/backup");
+    const exported = await backup();
     expect(exported.status).toBe(200);
     expect((exported.body as any).cognitiveState.companionName).toBe("旧名");
     expect((exported.body as any).cognitiveState.memoryIndex).toEqual([{ sceneId: "s", summary: "旧摘要" }]);
@@ -120,22 +117,19 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
     expect(fs.existsSync(db)).toBe(false);
 
     fs.writeFileSync(statePath, "{corrupt json");
-    expect((await get("/persona/archive")).body).toMatchObject({ memory: { state: "read_error" } });
-    expect((await get("/persona/backup")).status).toBe(500);
+    const archive = await handleWorkbenchRequest({ method: "GET", path: `/personas/${id}/archive` }, undefined, runtime);
+    expect(archive.body).toMatchObject({ memory: { state: "read_error" } });
+    expect((await backup()).status).toBe(500);
     fs.writeFileSync(statePath, JSON.stringify({ memoryIndex: "invalid" }));
-    expect((await get("/persona/backup")).status).toBe(500);
+    expect((await backup()).status).toBe(500);
     expect(fs.existsSync(db)).toBe(false);
 
     // The first actual edit may claim a sparse legacy archive, not write the old file.
     fs.writeFileSync(statePath, legacy);
-    const removed = await handleWorkbenchRequest(
-      { method: "POST", path: "/persona/archive/memory-edit", body: { id, sceneId: "s", action: "forget" } },
-      undefined, runtime,
-    );
-    expect(removed.status).toBe(200);
+    expect((await remove()).status).toBe(200);
     expect(fs.readFileSync(statePath, "utf8")).toBe(legacy);
     expect(readCognitiveState(statePath)).toMatchObject({ agentId: id, memoryIndex: [] });
-    expect((await get("/persona/backup")).body).toMatchObject({ cognitiveState: { memoryIndex: [] } });
+    expect((await backup()).body).toMatchObject({ cognitiveState: { memoryIndex: [] } });
   });
 
   it("restores standalone v1 cold scenes with no prior state and rejects a duplicate before publication", async () => {
@@ -154,7 +148,7 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
       oldDb.close();
     }
     const standalone = await handleWorkbenchRequest(
-      { method: "GET", path: "/persona/backup", query: { id: "old", includeColdArchive: "1" } },
+      { method: "GET", path: "/personas/old/backup", query: { includeColdArchive: "1" } },
       undefined, runtime,
     );
     expect(standalone.status).toBe(200);
@@ -167,7 +161,7 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
       archivedAt: "2021-01-02T03:04:05.000Z",
       items: [{ sceneId: "a", turnId: "turn-a", turnIndexInScene: 1, inputText: "旧原文" }],
     };
-    const restore = async (targetPersonaId: string, coldArchive: unknown[]) => {
+    const restore = async (id: string, coldArchive: unknown[]) => {
       const payload = {
         schemaVersion: "ema-portable-snapshot/v1", excludesGlobalConfig: true, containsUserFreeText: true,
         exportedAt: "2021-02-03T01:02:03.000Z", personaId: "old", personaToml: "",
@@ -175,7 +169,7 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
       };
       const integrity = { algorithm: "sha256", sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") };
       return handleWorkbenchRequest(
-        { method: "POST", path: "/persona/backup/restore", body: { targetPersonaId, backup: { ...payload, integrity } } },
+        { method: "POST", path: `/personas/${id}/backup`, body: { backup: { ...payload, integrity } } },
         undefined, runtime,
       );
     };
@@ -200,7 +194,7 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
       archiveId: "archive-" + i, sceneId: "scene-" + i, title: "", setting: "", items: [],
     })));
     const get = (includeColdArchive: string) => handleWorkbenchRequest(
-      { method: "GET", path: "/persona/backup", query: { id, includeColdArchive } }, undefined, runtime,
+      { method: "GET", path: `/personas/${id}/backup`, query: { includeColdArchive } }, undefined, runtime,
     );
     const full = await get("1");
     expect(full.status).toBe(413);
@@ -274,21 +268,10 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
     });
 
     const dbPath = path.join(srcDir, "activities.sqlite");
-    const loop = {
-      id: "loop_restore_matcha",
-      title: "抹茶圣代之约",
-      summary: "周末记得约吃抹茶",
-      scope: "qqbot:group:G1",
-      world: "qqbot",
-      channelId: "qqbot:group:G1",
-      sourceRef: "archive://L0/scene-full-1",
-    };
-    // Restore an existing follow-up and journal, not a simulated World delivery.
     restoreFullActivityBackup(dbPath, {
-      openLoops: [{ ...loop, status: "followed_up", followUpCount: 1 }],
       dreamJournal: [{
-        id: "matcha-diary", kind: "open_loop_note", scope: loop.scope,
-        relatedLoopId: loop.id, mood: "happy", delivered: true,
+        id: "matcha-diary", kind: "activity_diary", scope: "qqbot:group:G1",
+        mood: "happy", delivered: true,
         title: "关于抹茶的小手账",
         content: "今天和测试用户聊起抹茶圣代好开心。",
       }],
@@ -305,20 +288,14 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
     fs.writeFileSync(path.join(memDir, "taste.md"), "# 口味\n不吃香菜");
 
     // A light backup never copies verbatim turns or local permissions.
-    const light = await handleWorkbenchRequest(
-      { method: "GET", path: "/persona/backup", query: { id: "sakana-src" } },
-      undefined,
-      runtime,
-    );
+    const light = await handleWorkbenchRequest({ method: "GET", path: "/personas/sakana-src/backup" }, undefined, runtime);
     expect(light.status).toBe(200);
     expect(light.body).not.toHaveProperty("coldArchive");
     expect(JSON.stringify(light.body)).not.toMatch(/今天抹茶好好吃|PRIVATE_/);
 
     // 1. Export full backup with coldArchive
     const exportRes = await handleWorkbenchRequest(
-      { method: "GET", path: "/persona/backup", query: { id: "sakana-src", includeColdArchive: "1" } },
-      undefined,
-      runtime,
+      { method: "GET", path: "/personas/sakana-src/backup", query: { includeColdArchive: "1" } }, undefined, runtime,
     );
     expect(exportRes.status).toBe(200);
     const backup = exportRes.body as any;
@@ -330,35 +307,24 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
     expect(backup.integrity?.sha256).toMatch(/^[a-f0-9]{64}$/);
 
     // 2. Restore into a brand new persona ID
-    const restoreRes = await handleWorkbenchRequest(
-      {
-        method: "POST",
-        path: "/persona/backup/restore",
-        body: { targetPersonaId: "sakana-restored", backup },
-      },
-      undefined,
-      runtime,
-    );
+    const restore = (id: string, snapshot = backup) =>
+      handleWorkbenchRequest({ method: "POST", path: `/personas/${id}/backup`, body: { backup: snapshot } }, undefined, runtime);
+    const restoreRes = await restore("sakana-restored");
     expect(restoreRes.status).toBe(201);
     expect((restoreRes.body as any).restored).toEqual({
       memoryIndexScenes: 1,
       l1Epochs: 1,
       coldArchiveScenes: 1,
-      openLoops: 1,
       dreamJournal: 1,
       personalMemos: 2,
       userMemoryNotes: 1,
     });
 
-    // Verify lossless loop ID/status/followUpCount, dreamJournal, and first-use system_config.yaml!
+    // Verify the original journal entry and first-use system_config.yaml.
     const restoredAct = exportFullActivityBackup(path.join(personasDir, "sakana-restored", "activities.sqlite"));
-    expect(restoredAct.openLoops).toHaveLength(1);
-    expect(restoredAct.openLoops[0].id).toBe(loop.id);
-    expect(restoredAct.openLoops[0].status).toBe("followed_up");
-    expect(restoredAct.openLoops[0].followUpCount).toBe(1);
     expect(restoredAct.dreamJournal).toHaveLength(1);
     expect(restoredAct.dreamJournal[0]).toMatchObject({
-      id: "matcha-diary", title: "关于抹茶的小手账", relatedLoopId: loop.id, delivered: true,
+      id: "matcha-diary", title: "关于抹茶的小手账", delivered: true,
     });
     const restoredAgentStateDir = path.join(dir, "projects", "default_project", "agents", "sakana_restored", "agent_state");
     expect(fs.existsSync(path.join(restoredAgentStateDir, "system_config.yaml"))).toBe(true);
@@ -379,65 +345,20 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
       sessionTurnCursors: {},
     });
 
-    const archRes = await handleWorkbenchRequest(
-      { method: "GET", path: "/persona/archive", query: { id: "sakana-restored" } },
-      undefined,
-      runtime,
-    );
+    const archRes = await handleWorkbenchRequest({ method: "GET", path: "/personas/sakana-restored/archive" }, undefined, runtime);
     expect(archRes.status).toBe(200);
     const archBody = archRes.body as any;
     expect(archBody.memory.scenes).toHaveLength(1);
-    expect(archBody.activities.openLoops).toHaveLength(1);
     expect(archBody.activities.dreamJournal).toHaveLength(1);
     expect(archBody.personalMemos.items).toHaveLength(2);
     expect(archBody.personalMemos.summary.doneTodos).toBe(1);
 
     // 3. Refuses overwriting existing persona AND canonical agentId alias (sakana_src collides with sakana-src!)
-    const conflictRes = await handleWorkbenchRequest(
-      {
-        method: "POST",
-        path: "/persona/backup/restore",
-        body: { targetPersonaId: "sakana-src", backup },
-      },
-      undefined,
-      runtime,
-    );
-    expect(conflictRes.status).toBe(409);
+    for (const id of ["sakana-src", "sakana_src"]) expect((await restore(id)).status).toBe(409);
 
-    const aliasConflictRes = await handleWorkbenchRequest(
-      {
-        method: "POST",
-        path: "/persona/backup/restore",
-        body: { targetPersonaId: "sakana_src", backup },
-      },
-      undefined,
-      runtime,
-    );
-    expect(aliasConflictRes.status).toBe(409);
-
-    // 4. Rejects missing checksum AND tampered checksum (400)
-    const unsignedRes = await handleWorkbenchRequest(
-      {
-        method: "POST",
-        path: "/persona/backup/restore",
-        body: { targetPersonaId: "sakana-unsigned", backup: { ...backup, integrity: undefined } },
-      },
-      undefined,
-      runtime,
-    );
-    expect(unsignedRes.status).toBe(400);
-
+    expect((await restore("sakana-unsigned", { ...backup, integrity: undefined })).status).toBe(400);
     const tampered = { ...backup, personaToml: '[persona]\nname = "被篡改"\n' };
-    const tamperRes = await handleWorkbenchRequest(
-      {
-        method: "POST",
-        path: "/persona/backup/restore",
-        body: { targetPersonaId: "sakana-tampered", backup: tampered },
-      },
-      undefined,
-      runtime,
-    );
-    expect(tamperRes.status).toBe(400);
+    expect((await restore("sakana-tampered", tampered)).status).toBe(400);
     expect(fs.existsSync(path.join(personasDir, "sakana-tampered"))).toBe(false);
 
     // 5. Preserves private :c2c: scenes in unified memory with explicit 私域 provenance marker

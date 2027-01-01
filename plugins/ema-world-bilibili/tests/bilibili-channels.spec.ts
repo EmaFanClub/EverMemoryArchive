@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { SimpleEmaRouter, type EmaCtx, type EmaActor } from "@prism-shadow/ema-world";
+import { SimpleEmaRouter, type EmaCtx, type WorldCaller } from "@prism-shadow/ema-world";
 import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
 import {
   formatAgentRelativeTime, type EmaNode, type EmaChannelItem, type EmaTemporalEnvelope,
@@ -24,7 +24,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
   let dbPath: string;
 
   const mockEnv = { PENGUIN_AGENT_ID: "emafanclub_ema_dev" };
-  const mockActor: EmaActor = {
+  const mockCaller: WorldCaller = {
     id: "actor-ema-companion",
     name: "Ema Companion",
     session: "session-2026-11-09-rfc0002-test",
@@ -516,7 +516,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       const handle = world.start(ctx);
 
       // Method 1: interact with hierarchical action as id
-      world.interact(ctx, mockActor, "post.publish", {
+      world.interact(ctx, mockCaller, "post.publish", {
         message: "【EverMemoryArchive】第一条通过 RFC-0002 发布的伴侣动态！",
       });
 
@@ -534,7 +534,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       handle.dispose();
     });
 
-    it("dispatches comment.like via interact(ctx, actor, 'comment.like', payload)", () => {
+    it("dispatches comment.like via interact(ctx, caller, 'comment.like', payload)", () => {
       const likedComments: Array<{ targetId: string; commentId: string }> = [];
       const world = new BilibiliWorld({
         dbPath,
@@ -545,7 +545,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
         env: mockEnv,
       });
 
-      world.interact(ctx, mockActor, "comment.like", {
+      world.interact(ctx, mockCaller, "comment.like", {
         postId: "video:BV1xx411c7mD",
         commentId: "9988776655",
       });
@@ -570,7 +570,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       });
       const handle = world.start(ctx);
 
-      world.interact(ctx, mockActor, "danmaku.send", {
+      world.interact(ctx, mockCaller, "danmaku.send", {
         roomId: "123456",
         message: "伴侣系统直播间弹幕广播测试 ✨",
       });
@@ -607,7 +607,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       });
 
       // comment.reply
-      world.interact(ctx, mockActor, "comment.reply", {
+      world.interact(ctx, mockCaller, "comment.reply", {
         targetId: "BV1xx411c7mD",
         message: "感谢您的精彩评论！",
       });
@@ -615,7 +615,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       expect(sentComments[0].message).toBe("感谢您的精彩评论！");
 
       // dm.send
-      world.interact(ctx, mockActor, "dm.send", {
+      world.interact(ctx, mockCaller, "dm.send", {
         mid: "1001",
         message: "私信已收到，感谢支持！",
       });
@@ -635,20 +635,20 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
 
       // Banned word filter
       expect(() => {
-        world.interact(ctx, mockActor, "danmaku.send", {
+        world.interact(ctx, mockCaller, "danmaku.send", {
           roomId: "123456",
           message: "泄漏路径 /home/rei/secret.txt",
         });
       }).toThrow(BilibiliContentFilterError);
 
       // Rate limit
-      world.interact(ctx, mockActor, "danmaku.send", {
+      world.interact(ctx, mockCaller, "danmaku.send", {
         roomId: "123456",
         message: "Danmaku 1",
       });
 
       expect(() => {
-        world.interact(ctx, mockActor, "danmaku.send", {
+        world.interact(ctx, mockCaller, "danmaku.send", {
           roomId: "123456",
           message: "Danmaku 2 too fast",
         });

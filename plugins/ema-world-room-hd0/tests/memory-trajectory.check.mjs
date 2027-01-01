@@ -17,7 +17,7 @@ const {Journal,NAME,TTL,page,readJournal,readRound}=await import("../resident/jo
 const {archive,project}=await import("../resident/review-store.mjs");
 const now=1_800_000_000;
 const secret="这段话不能成为公开的材料";
-function actor(){
+function resident(){
   return {next:now+100,errors:0,activity:"resting",habitat:{at:"desk",revision:1,hand:null},
     lingering:{w2:{kind:"wish",text:secret}},dwelling:{current:null}};
 }
@@ -28,7 +28,7 @@ const offer=l=>({habitat:{...l.habitat,near:[{id:2,zone:"shelf",canTake:true,tit
   nearbyChanges:[{object:"lamp",count:1,via:["experience",secret]},{object:secret,count:1}]});
 
 test("one durable turn, independent ambient cursor, bounded context and late idempotent evidence",()=>{
-  const home=fixtureHome(),l=actor(),j=new Journal(home,now);
+  const home=fixtureHome(),l=resident(),j=new Journal(home,now);
   assert.deepEqual(page(home,now),{v:1,rows:[],more:false});
   j.safe(j.begin,l,now,null,{...offer(l),call:secret,visitor:{at:"near",activity:secret},actions:{pat:secret}});
   const key=j.key;
@@ -99,7 +99,7 @@ test("a World lease survives a restart before the answer and settles once on its
 },{start:now}));
 
 test("restart interrupts only unfinished rows; 23 records page once and expire on the strict 30-day cutoff",()=>{
-  const home=fixtureHome(),l=actor(),j=new Journal(home,now);
+  const home=fixtureHome(),l=resident(),j=new Journal(home,now);
   for(let i=0;i<23;i++){
     j.begin(l,now+i,null,offer(l));
     if(i!==22)j.finish(l,now+i,"ok");
@@ -152,7 +152,7 @@ test("legacy checkpoints, matching leases and timely delivery are different witn
 });
 
 test("a failed World receipt survives the task outcome but never becomes a repeated accomplishment",()=>{
-  const home=fixtureHome(),j=new Journal(home,now),l=actor();
+  const home=fixtureHome(),j=new Journal(home,now),l=resident();
   const failures=["failed","deferred","budget","expired","interrupted"];
   for(const [i,status] of failures.entries()){
     const at=now-(failures.length-i)*86400;
@@ -174,7 +174,7 @@ test("a failed World receipt survives the task outcome but never becomes a repea
 });
 
 test("only independently scheduled turns contribute to read-only 30-day review",()=>{
-  const home=fixtureHome(),j=new Journal(home,now),l=actor();
+  const home=fixtureHome(),j=new Journal(home,now),l=resident();
   for(const [trigger,action] of [[null,"move"],["retry","take"],[null,"read"],["call","rest"],
       ["studio","rest"],["ambient","rest"],[null,"attention"],["invitation","rest"]]){
     j.begin(l,now,trigger,offer(l));
@@ -207,7 +207,7 @@ test("only independently scheduled turns contribute to read-only 30-day review",
 test("trajectory CLI reads the pinned disposable home; input can only select a page or review",()=>{
   const root=fixtureHome(),home=join(root,STATE),at=Math.trunc(Date.now()/1000);
   mkdirSync(home,{recursive:true,mode:0o700});
-  const l=actor(),j=new Journal(home,at);
+  const l=resident(),j=new Journal(home,at);
   j.begin(l,at);
   j.selected({action:"rest",publicLine:secret});
   j.executed(l,{action:"rest",stage:"applied",at,revision:++l.habitat.revision});
@@ -346,7 +346,7 @@ test("a legacy SQLite journal remains readable without schema rewrite; only one 
   }
   assert.ok(j.result(job));
   assert.ok(!j.result({...job,status:"cancelled"}));
-  const l=actor();
+  const l=resident();
   j.begin(l,now);
   assert.equal(j.key,50);
   j.finish(l,now,"budget");

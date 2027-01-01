@@ -1,5 +1,5 @@
-import { apiUrl, escapeHtml, inspecting, state } from "./state.js";
-import type { Trajectory, TrailEvent } from "@penguinharness/use-ema/companion-contract";
+import { personaUrl, escapeHtml, inspecting, state } from "./state.js";
+import type { Trajectory, TrailEvent } from "@prism-shadow/ema-cognition/weekly-trail.js";
 
 type Week = Trajectory["weeks"][number];
 type Metric = keyof Week["totals"];
@@ -368,7 +368,7 @@ export async function loadTrajectory() {
   el.innerHTML = '<p role="status">正在整理足迹…</p>';
   try {
     const res = await fetch(
-      apiUrl("persona/trajectory?id=" + encodeURIComponent(id) + "&weeks=" + span),
+      personaUrl(id, `/trajectory?weeks=${span}`),
       { signal, cache: "no-store" },
     );
     if (!res.ok) throw new Error();

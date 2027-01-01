@@ -5,7 +5,7 @@ import {createServer} from "node:net";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {takeExposure} from "../../ema-world-room-hd0/src/private-lens.js";
-import {ActorActions} from "../src/services/actor-actions.js";
+import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
 import {TurnActions} from "@prism-shadow/ema-action";
 import {actorTools} from "./actor-tools.js";
 import {dialogueSightHint,sightTool,describeExposure} from "@prism-shadow/ema-world/scene";
@@ -24,9 +24,9 @@ it("no grant, ordinary conversation, or a quoted command never captures",async()
 });
 it("the current act grant previews sight and returns an observation, not a new spoken reply",async()=>{
  const l=lens(),tool=sightTool(l);
- const actions=new ActorActions();
- const close=actions.open("turn",{turn:new TurnActions({worlds:{sight:tool.world}},()=>"current"),validate:check});
- const t=actorTools(actions,"turn","here: current");
+ const mcp=new ActorMcp();
+ const close=mcp.open("turn",{turn:new TurnActions({worlds:{sight:tool.world}},()=>"current"),validate:check});
+ const t=actorTools(mcp,"turn","here: current");
  expect(await t.act("sight")).toMatchObject({targets:{table:"table"},details:{cup0:"cup0"}});
  expect(l.inspect).not.toHaveBeenCalled();
  expect(await t.act("sight","inspect",{target:"table",focus:"cup0"})).toEqual({stage:"observed",observation:action});

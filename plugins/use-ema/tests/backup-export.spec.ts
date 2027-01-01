@@ -5,8 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { EmaPersonalMemoStore } from "@prism-shadow/ema-action/notebook.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
-import { restoreFullActivityBackup } from "../src/services/activity-archive.js";
-import { updateEmaSensesSection, updateEmaWorldSection } from "@prism-shadow/ema-penguin/project-write.js";
+import { restoreFullActivityBackup } from "@prism-shadow/ema-action/activity-archive.js";
 import { handleWorkbenchRequest } from "../src/module.js";
 
 const tempDirs: string[] = [];
@@ -22,29 +21,14 @@ afterEach(() => {
   }
 });
 
-describe("ArchiveView Portable Secret-Free Backup API (/persona/backup)", () => {
+describe("Portable persona backup", () => {
   it("exports persona.toml, cognitiveState, activities, personalMemos, and user notes while excluding ALL config secrets", async () => {
     const dir = makeTmpDir();
     const runtime = { dataRoot: dir };
     const cfg = ensureEmaGlobalConfig({ dataRoot: dir });
 
-    // Inject secrets into global config.toml to verify they NEVER leak into backup exports
-    updateEmaWorldSection(cfg.configPath, "qqbot", (prev) => ({
-      ...prev,
-      app_id: "1020001",
-      app_secret: "TOP_SECRET_QQBOT_APP_SECRET_XYZ",
-      observer_token: "TOP_SECRET_OBSERVER_TOKEN_XYZ",
-    }));
-    updateEmaSensesSection(cfg.configPath, "tts", () => ({
-      provider: "minimax",
-      api_key: "TOP_SECRET_MINIMAX_TTS_KEY_XYZ",
-      voice_id: "Chinese_TestVoice",
-    }));
-    updateEmaSensesSection(cfg.configPath, "stt", () => ({
-      provider: "openai-compatible",
-      base_url: "https://api.openai.com/v1",
-      api_key: "TOP_SECRET_STT_KEY_XYZ",
-    }));
+    // A linked project file must not leak private material into the portable archive.
+    fs.appendFileSync(cfg.configPath, '\n[private]\nsentinel = "EXCLUDED_PROJECT_VALUE"\n');
 
     const health = await handleWorkbenchRequest({ method: "GET", path: "/health" }, undefined, runtime);
     expect(health.status).toBe(200);
@@ -82,16 +66,10 @@ describe("ArchiveView Portable Secret-Free Backup API (/persona/backup)", () => 
     });
     saveCognitiveState(statePath, state);
 
-    const loop = {
-      id: "loop_export_meteors",
-      title: "流星雨约定",
-      summary: "周末记得提醒看流星雨",
-      scope: "qqbot:group:G1",
-      world: "qqbot",
-      channelId: "qqbot:group:G1",
-      sourceRef: "cold://b1",
-    };
-    restoreFullActivityBackup(path.join(personaDir, "activities.sqlite"), { openLoops: [loop] });
+    restoreFullActivityBackup(path.join(personaDir, "activities.sqlite"), {
+      dreamJournal: [{ id: "meteors", kind: "activity_diary", scope: "qqbot:group:G1",
+        title: "流星雨", content: "聊到了周末的流星雨。" }],
+    });
 
     const memoStore = new EmaPersonalMemoStore(path.join(personaDir, "personal-memo.sqlite"));
     memoStore.addItem({
@@ -107,11 +85,10 @@ describe("ArchiveView Portable Secret-Free Backup API (/persona/backup)", () => 
     // Symlink inside memory/user pointing at global config.toml MUST be rejected by O_NOFOLLOW!
     fs.symlinkSync(cfg.configPath, path.join(memDir, "evil-link.md"));
 
-    const res = await handleWorkbenchRequest(
-      { method: "GET", path: "/persona/backup", query: { id: "sakana-backup" } },
-      undefined,
-      runtime,
+    const backup = (id: string) => handleWorkbenchRequest(
+      { method: "GET", path: `/personas/${encodeURIComponent(id)}/backup` }, undefined, runtime,
     );
+    const res = await backup("sakana-backup");
     expect(res.status).toBe(200);
     expect(res.headers?.["cache-control"]).toBe("no-store");
     expect(res.headers?.["content-disposition"]).toMatch(/^attachment; filename="ema-snapshot-sakana-backup-\d{4}-\d{2}-\d{2}\.json"$/);
@@ -126,29 +103,14 @@ describe("ArchiveView Portable Secret-Free Backup API (/persona/backup)", () => 
     expect(body.personaId).toBe("sakana-backup");
     expect(body.personaToml).toContain('name = "备份小鱼"');
     expect(body.cognitiveState.memoryIndex).toHaveLength(1);
-    expect(body.activities.openLoops).toHaveLength(1);
+    expect(body.activities.dreamJournal).toMatchObject([{ id: "meteors" }]);
     expect(body.personalMemos.items).toHaveLength(1);
     expect(body.userMemoryNotes).toHaveLength(1);
 
     const serialized = JSON.stringify(body);
-    expect(serialized).not.toContain("TOP_SECRET_QQBOT_APP_SECRET_XYZ");
-    expect(serialized).not.toContain("TOP_SECRET_OBSERVER_TOKEN_XYZ");
-    expect(serialized).not.toContain("TOP_SECRET_MINIMAX_TTS_KEY_XYZ");
-    expect(serialized).not.toContain("TOP_SECRET_STT_KEY_XYZ");
+    expect(serialized).not.toContain("EXCLUDED_PROJECT_VALUE");
 
-    // Validation & 404 guards
-    const badId = await handleWorkbenchRequest(
-      { method: "GET", path: "/persona/backup", query: { id: "../etc/passwd" } },
-      undefined,
-      runtime,
-    );
-    expect(badId.status).toBe(400);
-
-    const missing = await handleWorkbenchRequest(
-      { method: "GET", path: "/persona/backup", query: { id: "nonexistent-persona" } },
-      undefined,
-      runtime,
-    );
-    expect(missing.status).toBe(404);
+    expect((await backup("../etc/passwd")).status).toBe(400);
+    expect((await backup("nonexistent-persona")).status).toBe(404);
   });
 });

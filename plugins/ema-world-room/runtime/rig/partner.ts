@@ -1,7 +1,7 @@
 import * as T from "three";
 import { gripProfile, gripRotation } from "./grip.ts";
 import type { Character } from "../contracts/rig.ts";
-import type { ActorPose } from "../contracts/pose.ts";
+import type { BodyPose } from "../contracts/pose.ts";
 
 // Slots, not persona names, own the animation. A pack never supplies script,
 // a service, scene targets, or world permissions.
@@ -191,7 +191,7 @@ export function attachPartner(stage:T.Group, reference:Character, pack:PartnerPa
   const temp=vec(),dir=vec(),spin=quat();
   stage.add(root);
   reference.base.visible=false;
-  const sync=(f:ActorPose,time:number)=>{
+  const sync=(f:BodyPose,time:number)=>{
     reference.base.updateMatrixWorld(true);
     for(const [key,s] of pose){
       const b=reference.B[key]!;

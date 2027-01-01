@@ -15,9 +15,8 @@ export function mountBilibili(ctx: EmaCtx, tmpDir: string) {
     dbPath: ":memory:", passive: true, cookies: {}, env: {}, userDataDir: join(tmpDir, "browser"),
     feedBrowser: unavailable, loginSessionFactory: unavailable, dynamicSender: unavailable,
   });
-  const ledger = new EmaBudgetLedger(":memory:");
   world.attachBudgetRuntime({
-    getLedger: actor => actor === undefined ? ledger : null,
+    openLedger: actor => actor === undefined ? new EmaBudgetLedger(join(tmpDir, "budget.sqlite")) : null,
     getPolicy: () => ({ ...DEFAULT_BUDGET_POLICY, mode: "text_only" }),
     videoWatcher: unavailable,
     videoInspector: async input => {
@@ -40,5 +39,5 @@ export function mountBilibili(ctx: EmaCtx, tmpDir: string) {
     },
   });
   const handle = world.start(ctx);
-  return { close() { handle.dispose(); ledger.close(); } };
+  return { close() { handle.dispose(); } };
 }

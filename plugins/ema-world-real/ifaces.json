@@ -1,12 +1,39 @@
 {
- "hash": "b74ff4cd3460cfd923a449d90d1ccc9ab3d55354aadab178ec562dff867f3ab0",
- "ifaces": {},
- "types": {},
+ "hash": "47a8bf33227aee0d52bf9537703de9f36512d76ceca05a90314aaef259ac283a",
+ "ifaces": {
+  "@penguinharness/ema-world-real#PenguinPluginConfig": {
+   "name": "PenguinPluginConfig",
+   "methods": {
+    "get": {
+     "params": [
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "data": {
+       "$ref": "typescript#Record<string,unknown>"
+      }
+     }
+    }
+   },
+   "slots": {}
+  }
+ },
+ "types": {
+  "typescript#Record<string,unknown>": {
+   "[string]": "unknown"
+  }
+ },
  "modules": {
   "EmaRealWorldPlugin": {
    "name": "EmaRealWorldPlugin",
    "kind": "module",
-   "requires": {},
+   "requires": {
+    "pluginConfig": {
+     "iface": "@penguinharness/ema-world-real#PenguinPluginConfig"
+    }
+   },
    "provides": {},
    "contributes": {
     "PluginLibraryModule.cards": [
@@ -17,8 +44,118 @@
       "shortDescription": "Scoped, read-only local time and weather for EMA worlds.",
       "shortDescriptionZh": "按世界审批时间、天气与室外温湿度。默认不共享。",
       "category": "learning-life",
-      "preinstall": false,
-      "onboarding": "ema-real-world"
+      "preinstall": false
+     }
+    ],
+    "PluginConfigProvider.groups": [
+     {
+      "id": "ema-world-real",
+      "title": "EMA · Real World",
+      "titleZh": "EMA · 现实世界",
+      "properties": {
+       "zone": {
+        "type": "string",
+        "title": "Time zone",
+        "titleZh": "时区",
+        "description": "IANA name, e.g. Asia/Shanghai. Blank uses server time.",
+        "descriptionZh": "例如 Asia/Shanghai。留空使用服务器时区。"
+       },
+       "mode": {
+        "type": "enum",
+        "title": "Outdoor source",
+        "titleZh": "室外数据来源",
+        "default": "off",
+        "options": [
+         {
+          "value": "off",
+          "title": "Off",
+          "titleZh": "关闭"
+         },
+         {
+          "value": "manual",
+          "title": "Manual (offline)",
+          "titleZh": "手动输入（离线）"
+         },
+         {
+          "value": "model",
+          "title": "City weather (Open-Meteo)",
+          "titleZh": "城市天气（Open-Meteo）"
+         }
+        ]
+       },
+       "city": {
+        "type": "string",
+        "title": "City name",
+        "titleZh": "城市名",
+        "description": "For city weather, enter the city name and centre coordinates from the Real World workbench.",
+        "descriptionZh": "城市天气须填写城市名和中心经纬度，可在「现实世界」工坊查询。请勿填写住址。"
+       },
+       "lat": {
+        "type": "number",
+        "title": "City latitude (−90…90)",
+        "titleZh": "城市中心纬度（−90 到 90）",
+        "maximum": 90
+       },
+       "lon": {
+        "type": "number",
+        "title": "City longitude (−180…180)",
+        "titleZh": "城市中心经度（−180 到 180）",
+        "maximum": 180
+       },
+       "condition": {
+        "type": "enum",
+        "title": "Manual weather",
+        "titleZh": "手动天气",
+        "default": "clear",
+        "options": [
+         {
+          "value": "clear",
+          "title": "Clear",
+          "titleZh": "晴"
+         },
+         {
+          "value": "cloudy",
+          "title": "Cloudy",
+          "titleZh": "多云"
+         },
+         {
+          "value": "fog",
+          "title": "Fog",
+          "titleZh": "雾"
+         },
+         {
+          "value": "rain",
+          "title": "Rain",
+          "titleZh": "雨"
+         },
+         {
+          "value": "snow",
+          "title": "Snow",
+          "titleZh": "雪"
+         },
+         {
+          "value": "storm",
+          "title": "Storm",
+          "titleZh": "雷雨"
+         }
+        ]
+       },
+       "temperature": {
+        "type": "number",
+        "title": "Manual °C (−90…65)",
+        "titleZh": "手动气温（−90 到 65 °C）",
+        "maximum": 65,
+        "default": 22
+       },
+       "humidity": {
+        "type": "number",
+        "title": "Manual RH (%)",
+        "titleZh": "手动相对湿度（%）",
+        "minimum": 0,
+        "maximum": 100,
+        "default": 55
+       }
+      }
      }
     ],
     "PluginLibraryModule.workbenches": [
@@ -42,7 +179,7 @@
       "worldId": "real",
       "displayName": "现实世界",
       "packageName": "@penguinharness/ema-world-real",
-      "description": "只读环境桥。在「现实世界」配置来源，在 EMA 工坊的「世界」审批。",
+      "description": "只读环境桥。在 Penguin 插件设置中配置来源，在 EMA 工坊的「世界」审批。",
       "capabilities": {},
       "operations": [
        {
