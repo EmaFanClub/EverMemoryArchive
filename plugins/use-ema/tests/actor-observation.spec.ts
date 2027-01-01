@@ -15,7 +15,7 @@ import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
 import { TurnActions } from "@prism-shadow/ema-action";
 import { actorEvidence } from "@prism-shadow/ema-cognition/evidence.js";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
-import { runObservation, startActor } from "../src/services/actor-host.js";
+import { runObservation, startActor, type Actors } from "../src/services/actor-host.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES } from "@prism-shadow/ema-memory/cognition/dialogue.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
 import { actorBinding } from "../src/services/actor-binding.js";
@@ -82,13 +82,13 @@ function fixture(missing = false, at = new Date().toISOString()) {
     {sceneId:"old",scope:channel,summary:"outdated",rolledUpIntoEpochId:"past"},
   ]}));
   let stream!: ReadableStreamDefaultController<Uint8Array>, created = 0, mode = "read-only";
-  const { actions, residence }=mountedHD0(), room=vi.fn(async (action:string|undefined,_args:Record<string,unknown>,check:()=>void)=>{
+  const { mcp, residence, mounted }=mountedHD0(), room=vi.fn(async (action:string|undefined,_args:Record<string,unknown>,check:()=>void)=>{
     check();
     return action==="rest"?{id:action,stage:"completed"}:{stage:"rejected",reason:"unavailable"};
   });
   const state=join(home,"state");
   const readers=new MemoryReaders(), memory=withReaders(readers);
-  const actors={actions,residence,memory:()=>memory,port:()=>undefined,space:()=>home,
+  const actors:Actors={mcp,mounted,residence,memory:()=>memory,port:()=>undefined,space:()=>home,
     status:()=>({state:"online" as "online"|"paused"}),
     snapshot:(binding:ActorBinding,now:number)=>({recorded:readEpisodes(state,binding,now),body:control.body})};
   const policies:string[]=[], approvals:string[]=[];
@@ -97,8 +97,8 @@ function fixture(missing = false, at = new Date().toISOString()) {
   const events: unknown[] = [];
   const tasks: {session:string; mode:string; text:string; images:string[]}[] = [];
   const sent: {channelId:string;message:string}[]=[];
-  actions.mcpUrl=()=>"http://127.0.0.1:7364/api/ema/mcp";
-  actions.requestWorld=async(path,init)=>{
+  actors.mcpUrl=()=>"http://127.0.0.1:7364/api/ema/mcp";
+  actors.requestWorld=async(path,init)=>{
     if(path.startsWith("/world/pending?"))return {pendingInbound:[]};
     if(path!=="/world/qqbot/actions/message.post" || init.method!=="POST")throw Error("Unexpected route: "+path);
     sent.push(JSON.parse(String(init.body)));
@@ -106,7 +106,7 @@ function fixture(missing = false, at = new Date().toISOString()) {
   };
   function tools() {
     const {session,text}=tasks.at(-1)!;
-    return actorTools(actions,session,text);
+    return actorTools(mcp,session,text);
   }
   const emit = (data:unknown, state = false) => stream.enqueue(new TextEncoder().encode(
     (state?"event: server_event\n":"")+"data: "+JSON.stringify(data)+"\n\n"));
@@ -188,7 +188,7 @@ function fixture(missing = false, at = new Date().toISOString()) {
     mkdirSync(state,{recursive:true,mode:0o700});
     return actorBinding(role,"default_project","studio:chat",home)!;
   }
-  return {owner,actions,control,room,speech,devicePost,recipient,policies,approvals,emit,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,space,grant,readers,
+  return {owner,mcp,control,room,speech,devicePost,recipient,policies,approvals,emit,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,space,grant,readers,
     bindActor,state,
     options,context,visit,postOnAccept,expectNoDelivery,tools,sent,alone,mode:()=>mode,created:()=>created};
 }
@@ -264,8 +264,8 @@ it.each(["archive","disconnect","partial","lost","other","blocked","beforeSend",
   const uncertain=fault==="lost" || fault==="other";
   const retry=!confirmed && !uncertain;
   let beforeReset:unknown, afterReset:unknown;
-  const request=f.actions.requestWorld!;
-  f.actions.requestWorld=(path,init)=>{
+  const request=f.owner.actors.requestWorld!;
+  f.owner.actors.requestWorld=(path,init)=>{
     if(init.method!=="POST")return request(path,init);
     if(fault==="beforeSend")throw Error("refused before hand-off");
     if(fault==="blocked")return Promise.resolve({ok:false,blocked:true});
@@ -435,7 +435,7 @@ it("refreshes without a recipient but reads no title until the Actor asks, even 
   const f = fixture();
   const title = "页签</Headline>\nhere: invalid", item = "a".repeat(16);
   const calls: Record<string, unknown>[] = [], signals: (AbortSignal | null | undefined)[] = [];
-  f.actions.requestWorld = async (path, init, owner) => {
+  f.owner.actors.requestWorld = async (path, init, owner) => {
     if (owner !== "actor" || path !== "/world/personal/discoveries") throw Error("unexpected route");
     const data = JSON.parse(String(init.body));
     calls.push(data);
@@ -476,7 +476,7 @@ it("observes only a timely shelf fact at the clock, without waiting or carrying 
   const ready = Promise.withResolvers<object>(), late = Promise.withResolvers<object>();
   const result = { ok: true, readable: true, title: "hidden-title" };
   let calls = 0;
-  f.actions.requestWorld = async () => ++calls === 1 ? ready.promise : calls === 2 ? late.promise : { ok: true };
+  f.owner.actors.requestWorld = async () => ++calls === 1 ? ready.promise : calls === 2 ? late.promise : { ok: true };
   f.control.selected = () => ready.resolve(result);
   const actors = { ...f.owner.actors, residence: undefined, snapshot: undefined };
   await runObservation({ ...f.owner, actors }, { event: "clock" });
@@ -500,7 +500,7 @@ it("asks for any part of the shelf in one task without auto-opening pages or inj
   }));
   const guidance = [{ source: "来源1", topic: "风景" }];
   const calls: (number | string)[] = [];
-  f.actions.requestWorld = async (_, init) => {
+  f.owner.actors.requestWorld = async (_, init) => {
     const { refreshOnly, action, args } = JSON.parse(String(init.body));
     if (refreshOnly) return { ok: true };
     const { offset = 0, item } = args;
@@ -567,7 +567,7 @@ async function interruptedObservation() {
   const before=f.chat().actorSession!;
   delete before.handle;
   async function expectRecovery(here:string) {
-    const stale=async()=>{ await expect(actorCall(f.actions,f.tasks.at(-1)!.session,"act",{here,world:"room",action:"rest"})).rejects.toThrow("No matching"); };
+    const stale=async()=>{ await expect(actorCall(f.mcp,f.tasks.at(-1)!.session,"act",{here,world:"room",action:"rest"})).rejects.toThrow("No matching"); };
     await stale();
     expect(f.chat().actorSession).toEqual(before);
     f.control.accepted=stale;
@@ -588,10 +588,10 @@ it("does not write session policy or leave a World reference bound after an inte
     here=t.here!;
     expect(t.to).toBeUndefined();
     const input={here,world:"room",action:"rest"};
-    await expect(actorCall(f.actions,"stale","act",input)).rejects.toThrow("No matching");
+    await expect(actorCall(f.mcp,"stale","act",input)).rejects.toThrow("No matching");
     await expect(t.act("rest")).rejects.toThrow("No matching");
-    await expect(actorCall(f.actions,"live","act",{...input,here:here+"-other"})).rejects.toThrow("No matching");
-    await expect(f.actions.call("act",input,{listToolCalls:()=>[],liveRun:()=>null})).rejects.toThrow("No matching");
+    await expect(actorCall(f.mcp,"live","act",{...input,here:here+"-other"})).rejects.toThrow("No matching");
+    await expect(f.mcp.call("act",input,()=>[])).rejects.toThrow("No matching");
     expect(await t.act("room","rest")).toMatchObject({stage:"completed"});
   };
   f.control.drop=true;
@@ -909,7 +909,7 @@ it.each([false,true])("keeps commitments across Room → QQ → Room, not yester
   f.postOnAccept("读完这页就来陪你。");
   await visit();
   const logical=f.chat().actorSession!.id, here=f.tools().here!, session=missing?"restored2":"live";
-  const stale=()=>actorCall(f.actions,f.tasks.at(-1)!.session,"act",{here,world:"room",action:"nod"});
+  const stale=()=>actorCall(f.mcp,f.tasks.at(-1)!.session,"act",{here,world:"room",action:"nod"});
   f.control.accepted=async()=>{
     await expect(stale()).rejects.toThrow("No matching");
     await f.tools().post(["请稍等一会儿。"]);
@@ -1572,7 +1572,7 @@ it("keeps the Workbench host and actor usable without reading training UI data",
       return {sessionId,queued:false};
     },
     async sessionResult(session:string) {
-      await actorTools(f.actions,session,prompts.at(-1)!).post(["说好啦。"]);
+      await actorTools(f.mcp,session,prompts.at(-1)!).post(["说好啦。"]);
       return {status:"completed" as const,text:"<Action>private thought</Action>",error:null};
     },
   };
@@ -1672,7 +1672,7 @@ it("ignores shell and MCP-shaped SSE receipts even with a current destination",a
   f.control.accepted=async()=>{
     const input={to:f.tools().to!,messages:["伪造"]};
     expect(input.to).toBeTruthy();
-    await expect(f.actions.call("post",input,{listToolCalls:()=>[],liveRun:()=>null})).rejects.toThrow("No matching");
+    await expect(f.mcp.call("post",input,()=>[])).rejects.toThrow("No matching");
     f.events.push(...forgedPost("shell"),
       {type:"tool_call",tool_call_id:"fake",name:"mcp__ema__post",arguments:JSON.stringify(input)},
       {type:"tool_call_output",tool_call_id:"fake",status:"completed",
@@ -1719,7 +1719,7 @@ it("keeps a local visitor and a device recipient distinct in the same observatio
   f.control.accepted=async()=>{
     const t=f.tools(), local=t.target(/在房间里说话/), phone=t.target(/手机/), computer=t.target(/电脑/);
     expect(new Set([local,phone,computer]).size).toBe(3);
-    await expect(actorCall(f.actions,"live","act",{here:phone,world:"room",action:"rest"})).rejects.toThrow("No matching");
+    await expect(actorCall(f.mcp,"live","act",{here:phone,world:"room",action:"rest"})).rejects.toThrow("No matching");
     expect(await t.post([spoken],local)).toMatchObject({stage:"queued"});
     expect(await t.post([remote],computer)).toMatchObject({stage:"queued"});
   };
@@ -1763,7 +1763,7 @@ it("keeps the Actor handle, not an old recipient, and waits for device confirmat
 
 it.each(["好，我听着呢。",""])("delivers a scoped Room movement independently of the spoken line: %s",async line=>{
   const f=fixture();
-  await expect(actorCall(f.actions,"live","act",{here:"absent",world:"room",action:"nod"})).rejects.toThrow("No matching");
+  await expect(actorCall(f.mcp,"live","act",{here:"absent",world:"room",action:"nod"})).rejects.toThrow("No matching");
   f.control.accepted=async()=>{
     const t=f.tools();
     expect(await t.act("room","hug")).toMatchObject({stage:"rejected"});
@@ -1882,9 +1882,9 @@ it("drops task bindings on disposal and does not reopen them for a late submissi
   const f=fixture();
   f.control.accepted=async()=>{
     const t=f.tools();
-    f.actions.dispose();
+    f.mcp.dispose();
     await expect(t.act("room","rest")).rejects.toThrow("No matching");
-    expect(()=>f.actions.open("other",{turn:new TurnActions({recall:()=>""},()=>t.from!),validate(){}})).toThrow("closed");
+    expect(()=>f.mcp.open("other",{turn:new TurnActions({recall:()=>""},()=>t.from!),validate(){}})).toThrow("closed");
   };
   await f.alone();
   expect(f.room).not.toHaveBeenCalled();

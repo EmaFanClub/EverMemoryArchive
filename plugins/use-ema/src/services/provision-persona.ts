@@ -1,16 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { inActorTurn } from "@prism-shadow/ema-actor";
 import type { EmaBudgetPolicyConfig } from "@prism-shadow/ema-budget/pricing-policy.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import {
+  actorQueueKey,
   assertSafeId,
   getAgentStateDir,
   toAgentId,
   type UseEmaRuntimeOptions,
   type WorkbenchResponse,
 } from "../shared.js";
-import { enqueueCompanionCreation } from "./chat-session.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { actorResult } from "./companion-settings.js";
 import {
@@ -137,7 +138,8 @@ export async function provisionPersona(
     };
   }
   const conflict = blocked(409, "conflict", "这个标识属于另一次创建或已有 Agent，请核对角色 ID。");
-  return enqueueCompanionCreation(live, async () => {
+  // No live directory to lease yet. Keep the actor's place through enrolment.
+  return inActorTurn(actorQueueKey(live), async () => {
     const ready = fs.existsSync(live);
     const hasCollision = () => listPersonaIds(root).some(existing => toAgentId(existing) === agentId);
     if (!ready && hasCollision()) return conflict;

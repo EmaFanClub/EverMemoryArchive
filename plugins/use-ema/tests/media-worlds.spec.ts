@@ -11,8 +11,7 @@ import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { BilibiliWorld } from "../../ema-world-bilibili/src/world.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { TurnActions, type ActInput, type Worlds } from "@prism-shadow/ema-action";
-import { ActorActions } from "../src/services/actor-actions.js";
-import { createActorMcp } from "../src/services/actor-mcp.js";
+import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
 import { mediaWorlds } from "../src/services/media-worlds.js";
 import { ReadingDesk } from "../src/services/reading.js";
 import { WorldProcess } from "../src/world-client.js";
@@ -25,16 +24,13 @@ const input = (content: string): EmaInput => ({
 });
 
 // Only Penguin's live root call is simulated. Dispatch through the registered MCP transport.
-function task(actions: ActorActions, worlds: Worlds) {
-  const here = crypto.randomUUID(), name = "mcp__ema__act";
+function task(worlds: Worlds) {
+  const actor = new ActorMcp(), here = crypto.randomUUID();
   let toolCallId: string, input: ActInput;
-  const close = actions.open("live", { turn: new TurnActions({ worlds }, () => here), validate() {} });
-  const mcp = createActorMcp(actions, {
-    listToolCalls: () => [{ name, toolCallId }],
-    liveRun: () => ({ omitted: 0, records: [{ type: "model_msg", payload: {
-      type: "tool_call", name, tool_call_id: toolCallId, arguments: JSON.stringify(input),
-    } }] }),
-  });
+  const close = actor.open("live", { turn: new TurnActions({ worlds }, () => here), validate() {} });
+  const mcp = actor.routes(session => session === "live" ? [{
+    name: "mcp__ema__act", toolCallId, arguments: JSON.stringify(input),
+  }] : []);
   async function act(world: string, action?: string, args?: Record<string, unknown>) {
     toolCallId = crypto.randomUUID();
     input = { here, world, action, args };
@@ -51,20 +47,19 @@ function task(actions: ActorActions, worlds: Worlds) {
 }
 
 it("binds the incoming link, never another query, page, actor or unconfirmed observation", async () => {
-  const actions = new ActorActions();
   const request = vi.fn(async () => ({
     success: true, action: "watch", target: bvid, result: { success: true, bvid, modality: "frames", message: "/private/path" },
   }));
-  actions.requestWorld = request;
+  const host: Parameters<typeof mediaWorlds>[1] = { requestWorld: request };
   const offer = (content: string) =>
-    mediaWorlds("demo", actions, { batch: [input(content)] }, { online: true }).bilibili;
+    mediaWorlds("demo", host, { batch: [input(content)] }, { online: true }).bilibili;
   const clean = "https://www.bilibili.com/video/" + bvid;
   expect(offer(url)).toBeUndefined();
-  actions.mounted = id => id === "bilibili";
+  host.mounted = id => id === "bilibili";
   expect(offer("https://example.org/video/" + bvid + " " + clean + "?p=2")).toBeUndefined();
   const video = offer("「" + url + "」 " + url)!;
   await expect(video("watch", { url }, () => { throw Error("expired"); })).rejects.toThrow("expired");
-  const { act, close } = task(actions, { bilibili: video });
+  const { act, close } = task({ bilibili: video });
   expect(await act("bilibili")).toMatchObject({ urls: [clean] });
   for (const args of [{ url: clean + "?p=2" }, { url: clean + "?a=2" }, { url, forActor: "other" }])
     expect(await act("bilibili", "watch", args)).toMatchObject({ stage: "rejected" });
@@ -100,14 +95,15 @@ it("lists four sources only on demand and rechecks access when reopening an exac
   }
   const cfg = { personasDir: root, activities: { personas: { demo: pin } } } as unknown as EmaGlobalConfig;
   const desk = new ReadingDesk(() => cfg, new DiscoveryShelf(async () => { throw Error("offline"); }));
-  const actions = new ActorActions(), requests: object[] = [];
-  actions.requestWorld = async (path, init, owner) => {
-    expect([path, owner]).toEqual(["/world/personal/discoveries", "actor"]);
-    const body = JSON.parse(String(init.body));
-    requests.push(body);
-    return desk.request(body);
-  };
-  const start = () => task(actions, mediaWorlds("demo", actions, { discover: true }, { instance, online: true }));
+  const requests: object[] = [];
+  const start = () => task(mediaWorlds("demo", {
+    async requestWorld(path, init, owner) {
+      expect([path, owner]).toEqual(["/world/personal/discoveries", "actor"]);
+      const body = JSON.parse(String(init.body));
+      requests.push(body);
+      return desk.request(body);
+    },
+  }, { discover: true }, { instance, online: true }));
   let turn = start();
   try {
     const { act } = turn;
@@ -166,11 +162,11 @@ it("uses the mounted Bilibili routes, matching actor ledger and only the senses 
   const forward = worldFetch((method, ...args) => Reflect.get(wire, method)(...args));
   worldClient.router.app.notFound(c => forward(c.req.raw));
   const app = createUseEmaRoutes({ worldClient });
-  const actions = new ActorActions();
-  actions.mounted = id => id === "bilibili";
-  actions.requestWorld = async (path, init) => (await app.request(path, init)).json();
   const run = async (action: string, actor = "demo") => {
-    const { act, close } = task(actions, mediaWorlds(actor, actions, { batch: [input(url)] }, { online: true }));
+    const { act, close } = task(mediaWorlds(actor, {
+      mounted: id => id === "bilibili",
+      requestWorld: async (path, init) => (await app.request(path, init)).json(),
+    }, { batch: [input(url)] }, { online: true }));
     try { return await act("bilibili", action, { url }); }
     finally { await close(); }
   };

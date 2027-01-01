@@ -2,7 +2,7 @@
  * @penguinharness/ema-world-web - WebWorld Implementation
  *
  * Web / WebSocket Companion Portal Input and Action Adapter for EverMemoryArchive.
- * Conforms to RFC-0001 (EmaWorld / EmaActor, multi-part topology, transactional input batching)
+ * Conforms to RFC-0001 (World interactions, multi-part topology, transactional input batching)
  * and RFC-0002 (Social Media Channel Architecture, Read-Through SQLite indexing, anchored time).
  */
 
@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { assertAgentIdentity } from "@prism-shadow/ema-penguin/identity.js";
 import {
-  EmaWorld, type Disposable, type EmaActor, type EmaCtx, type EmaInput, type EmaSender,
+  EmaWorld, type Disposable, type WorldCaller, type EmaCtx, type EmaInput, type EmaSender,
   type EmaWorldPart, type Id,
 } from "@prism-shadow/ema-world/interfaces.js";
 import {
@@ -309,7 +309,7 @@ export class WebWorld extends EmaWorld {
     const parentItemId =
       typeof body.parentItemId === "string" && body.parentItemId ? body.parentItemId : undefined;
 
-    const actor: EmaActor = (body.actor as EmaActor) || {
+    const caller: WorldCaller = (body.actor as WorldCaller) || {
       id: (body.actorId as string) || `actor:${this.companionId}`,
       name: (body.actorName as string) || this.companionName,
       agentId: this.env.PENGUIN_AGENT_ID || this.companionId,
@@ -317,7 +317,7 @@ export class WebWorld extends EmaWorld {
     };
 
     this.lastCreatedSocialItem = null;
-    this.interact(ctx, actor, actionName, {
+    this.interact(ctx, caller, actionName, {
       channelId: canonicalChannelId,
       message: messageText,
       parentItemId,
@@ -565,18 +565,18 @@ export class WebWorld extends EmaWorld {
     return this.ingest({ sessionId, modality: "telemetry", telemetry, sender, clientMetadata });
   }
 
-  public interact(_ctx: EmaCtx, actor: EmaActor, id: Id, ...args: unknown[]): Disposable {
-    if (!actor || !actor.id || !actor.session) {
+  public interact(_ctx: EmaCtx, caller: WorldCaller, id: Id, ...args: unknown[]): Disposable {
+    if (!caller || !caller.id || !caller.session) {
       throw new Error(
-        "[WebWorld] Missing actor credentials: actor id and session are required for interaction",
+        "[WebWorld] Missing caller credentials: an ID and session are required for this action",
       );
     }
 
     if (this.requireAgentIdentity) {
       assertAgentIdentity(this.env);
-      if (!actor.agentId) {
+      if (!caller.agentId) {
         throw new Error(
-          "[WebWorld] Missing actor.agentId while agent identity enforcement is active",
+          "[WebWorld] The caller must provide an agent ID for this action",
         );
       }
     }
@@ -605,23 +605,23 @@ export class WebWorld extends EmaWorld {
     const timestamp = Date.now();
 
     if ((eventType === "reply" || eventType === "stream_end") && fullText && fullText.trim()) {
-      const cleanActorHandle = actor.id.replace(/^(web:bot:|actor:)/, "");
-      const authorNodeId = `web:bot:${cleanActorHandle}`;
+      const callerHandle = caller.id.replace(/^(web:bot:|actor:)/, "");
+      const authorNodeId = `web:bot:${callerHandle}`;
       this.indexSocialNode({
         id: authorNodeId,
         world: "web",
         node_kind: "bot",
-        name: actor.name || this.companionName,
-        handle: cleanActorHandle,
+        name: caller.name || this.companionName,
+        handle: callerHandle,
         channelIds: [canonicalChannelId],
-        metadata: { agentId: actor.agentId, session: actor.session },
+        metadata: { agentId: caller.agentId, session: caller.session },
       });
 
       this.lastCreatedSocialItem = this.indexSocialItem({
         id: eventId,
         channelId: canonicalChannelId,
         authorNodeId,
-        name: actor.name || this.companionName,
+        name: caller.name || this.companionName,
         content: fullText.trim(),
         createdAtMs: timestamp,
         fetchedAtMs: timestamp,
@@ -636,10 +636,10 @@ export class WebWorld extends EmaWorld {
       sessionId: shortSessionId,
       type: eventType,
       actor: {
-        id: actor.id,
-        name: actor.name,
-        agentId: actor.agentId,
-        session: actor.session,
+        id: caller.id,
+        name: caller.name,
+        agentId: caller.agentId,
+        session: caller.session,
       },
       timestamp,
       token,

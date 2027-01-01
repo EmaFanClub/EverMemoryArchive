@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { receiptWindow } from "@prism-shadow/ema-memory";
 import { withSnapshot } from "@prism-shadow/ema-core/snapshot.js";
 import { reject } from "./io.ts";
-import { ActorRuntime } from "./service.mjs";
+import { ResidentRuntime } from "./service.mjs";
 import { body, gesture, readEpisodes } from "./continuity.mjs";
 import { handle, privateOp } from "./gate.mjs";
 import { remoteActivityHint } from "../src/hd0-view.ts";
@@ -81,4 +81,4 @@ function port(l) {
   return room;
 }
 
-export const residence=Object.freeze({ Runtime:ActorRuntime, restore, port, readEpisodes });
+export const residence=Object.freeze({ Runtime:ResidentRuntime, restore, port, readEpisodes });

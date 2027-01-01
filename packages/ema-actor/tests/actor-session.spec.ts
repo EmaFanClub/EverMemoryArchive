@@ -1,4 +1,6 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { TurnActions, type Worlds } from "@prism-shadow/ema-action";
+import { ActorMcp } from "../src/mcp.js";
 import type { ActorStoreChat, ActorStoreMessage } from "@prism-shadow/ema-transcript/reader.js";
 import { runActorSession, type ActorConnection } from "../src/session.js";
 
@@ -11,7 +13,7 @@ function run(log: Log, overrides: Partial<Connection> = {}, input: Parameters<ty
   const connection: Connection = {
     transport: "penguin", project: "home", identity: "actor:model", perception: {}, turn: {},
     checkGrant() {},
-    store: { append() { throw Error("unexpected post"); }, update(_, change) {
+    store: { head: () => log, append() { throw Error("unexpected post"); }, update(_, change) {
       const next = structuredClone(log);
       const outcome = change(next);
       if (outcome === "conflict") throw Error("changed");
@@ -75,7 +77,7 @@ it("withdraws the reused handle before sending and drains its actions even on fa
   const order: string[] = [];
   await expect(run(log, {
     memory: () => ({ forSession: () => ({ context: "" }), failed: () => order.push("failed") }),
-    actions: { validate() {}, priorWords: () => [], host: {
+    actions: { validate() {}, now: Date.now(), mcp: {
       open(id) { order.push(id); return async () => { order.push("closed"); }; },
     } },
     async run(prompt, options) {
@@ -113,4 +115,48 @@ it("rejects cross-binding reuse and never lends a one-use turn to the next liste
   await run(log, { memory: () => ({ forSession: () => ({ context: "pending", presented: [1] }) }) });
   expect(log.actorSession).toMatchObject({ id, handle: "one", seen: 3 });
   expect(log.actorSession?.late).toBeUndefined();
+});
+
+it("binds identical actions to each turn, even with the same running call id", async () => {
+  const mcp = new ActorMcp();
+  const open = (id: string, here: string) => mcp.open(id, {
+    turn: new TurnActions({ worlds: { room: () => id } }, () => here), validate() {},
+  });
+  const input = (here: string) => ({ here, world: "room", action: "look", args: { at: "desk" } });
+  const a = open("A", "first"), b = open("B", "second");
+  const name = "mcp__ema__act";
+  const call = (here: string) => mcp.call("act", input(here), id => [{
+    name, toolCallId: "same", arguments: JSON.stringify(input(id === "A" ? "first" : "second")),
+  }]);
+  expect(() => open("C", "first")).toThrow();
+  expect(await Promise.all([call("second"), call("first")])).toEqual(["B", "A"]);
+  await expect(call("second")).rejects.toThrow();
+  await a();
+  const next = open("A", "next");
+  await expect(call("first")).rejects.toThrow();
+  await expect(call("next")).rejects.toThrow();
+  await Promise.all([next(), b()]);
+});
+
+it("exposes only current own worlds and rechecks a queued dispatch", async () => {
+  const mcp = new ActorMcp();
+  const run = vi.fn(() => ({ actions: ["look"] }));
+  const worlds: Worlds = Object.assign(Object.create({ inherited: run }), { room: run, off: undefined });
+  const close = mcp.open("A", { turn: new TurnActions({ worlds }, () => "current"), validate() {} });
+  const call = (world?: string, action?: string) => {
+    const input = { here: "current", ...(world && { world }), ...(action && { action }) };
+    const running = { name: "mcp__ema__act", toolCallId: crypto.randomUUID(), arguments: JSON.stringify(input) };
+    return mcp.call("act", input, () => [running]);
+  };
+  expect(await call()).toEqual({ worlds: ["room"] });
+  for (const name of ["inherited", "off", "constructor", "__proto__"])
+    await expect(call(name)).rejects.toThrow();
+  expect(await call("room")).toEqual({ actions: ["look"] });
+  expect(run).toHaveBeenCalledExactlyOnceWith(undefined, {}, expect.any(Function));
+  const pending = call("room", "look");
+  worlds.room = vi.fn();
+  await expect(pending).rejects.toThrow();
+  expect(run).toHaveBeenCalledOnce();
+  expect(worlds.room).not.toHaveBeenCalled();
+  await close();
 });

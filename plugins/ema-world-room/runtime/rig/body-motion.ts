@@ -1,5 +1,5 @@
 import type { Quaternion, Vector3 } from "three";
-import type { MotionOwner, MotionSample, Pair, Slot } from "../contracts/actor.ts";
+import type { MotionOwner, MotionSample, Pair, Slot } from "../contracts/body.ts";
 import type {
   MotionChannel,
   ChannelRule,
@@ -9,7 +9,7 @@ import type {
   Stride,
   Focus,
 } from "../contracts/motion.ts";
-import type { ActorPose, BodyPoses } from "../contracts/pose.ts";
+import type { BodyPose, BodyPoses } from "../contracts/pose.ts";
 import type { WorldFrame } from "../contracts/world.ts";
 // One instance per simulated body *per rig*. Never store solver or Three
 // objects on a World state: frames, snapshots and network data are disposable.
@@ -18,10 +18,10 @@ import { blend } from "./math.ts";
 
 // Key the mask by the actual pose field, not an untyped string array.
 // The record must cover every channel; the limb slot determines its side.
-type ScalarKey = Exclude<keyof ActorPose, "arms" | "feet">;
+type ScalarKey = Exclude<keyof BodyPose, "arms" | "feet">;
 interface Spec {
-  matches(f: ActorPose, old: ActorPose): boolean;
-  commit(dst: ActorPose, src: ActorPose, weight: number): void;
+  matches(f: BodyPose, old: BodyPose): boolean;
+  commit(dst: BodyPose, src: BodyPose, weight: number): void;
 }
 function vector(value: object): value is Vector3 {
   return "isVector3" in value && value.isVector3 === true;
@@ -113,7 +113,7 @@ interface Blocked {
   source: LayerId;
   owner: Owner;
 }
-class ActorRuntime {
+class BodyMotion {
   readonly slot: Slot;
   readonly owners = all<Owner>("locomotion");
   readonly priority = all(0);
@@ -122,7 +122,7 @@ class ActorRuntime {
   time = 0;
   stride: Stride | null = null;
   focus: Focus = {};
-  saved!: ActorPose; // start() always runs before any layer.
+  saved!: BodyPose; // start() always runs before any layer.
   constructor(slot: Slot) {
     this.slot = slot;
   }
@@ -136,7 +136,7 @@ class ActorRuntime {
     this.time = sample.now;
     return sample;
   }
-  start(base: ActorPose) {
+  start(base: BodyPose) {
     this.saved = copy(base);
     this.blocked.length = 0;
     for (const ch of channels) {
@@ -144,7 +144,7 @@ class ActorRuntime {
       this.owners[ch] = "locomotion";
     }
   }
-  accept(name: LayerId, rule: ChannelRule, pose: ActorPose, k: number) {
+  accept(name: LayerId, rule: ChannelRule, pose: BodyPose, k: number) {
     let rejected = false;
     for (const ch of channels) {
       const spec = constraints[ch];
@@ -164,7 +164,7 @@ class ActorRuntime {
     return rejected;
   }
   // Transfer values, never callbacks, meshes, active drafts or the previous
-  // rig's mutable caches. The next bind still checks actor/time continuity.
+  // rig's mutable caches. The next bind still checks body/time continuity.
   checkpoint(): MotionMark {
     const stride = this.stride && copy({ ...this.stride, owner: null });
     return { owner: this.owner, time: this.time, focus: copy(this.focus), stride };
@@ -239,15 +239,15 @@ const targetLayer: Partial<Record<LayerId, LayerId>> = {
   vanityGrip: "vanity",
   pillowIK: "sofa",
 };
-export function createMotionComposer({ redraw, onFault }: MotionHandlers = {}) {
-  const bodies: Pair<ActorRuntime> = [new ActorRuntime(0), new ActorRuntime(1)];
+export function createBodyComposer({ redraw, onFault }: MotionHandlers = {}) {
+  const bodies: Pair<BodyMotion> = [new BodyMotion(0), new BodyMotion(1)];
   let poses: BodyPoses;
   let contacting = false;
   const failed = new Set<LayerId>();
-  function begin(view: WorldFrame, solve: (sample: MotionSample) => ActorPose): BodyPoses {
+  function begin(view: WorldFrame, solve: (sample: MotionSample) => BodyPose): BodyPoses {
     contacting = false;
     failed.clear();
-    function start(body: ActorRuntime) {
+    function start(body: BodyMotion) {
       const p = solve(body.bind(view));
       body.start(p);
       return p;

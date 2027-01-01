@@ -52,7 +52,7 @@ and implement `setDefaultPersona` to support live default binding. Room is a sep
 
 ## Package Structure
 
-- [Plugin registration](src/index.ts) owns the API prefix `/api/plugins/@penguinharness/use-ema`, `/api/ema/mcp`, management commands and skills.
+- [Plugin registration](src/index.ts) owns `/api/plugins/@penguinharness/use-ema`, commands and skills. It mounts [Actor’s tools](../../packages/ema-actor/src/mcp.ts) at `/api/ema/mcp`. The host [connects the Agent and supplies live calls](src/services/penguin-tools.ts).
 - [ActorHost](src/services/actor-host.ts) restores each enabled companion. [WorldProcess](src/world-client.ts) runs the installed Worlds in a child process.
 - [Room](../ema-world-room/src/device.ts) checks its device pairing; the [service](src/children.ts) starts the visitor process on demand. Opening Studio does not grant access to a home.
 

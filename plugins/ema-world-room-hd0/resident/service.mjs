@@ -7,7 +7,7 @@ import { exact, reject } from "./io.ts";
 import { hd0Labels } from "../src/hd0-actions.ts";
 import { activitySummary } from "../src/hd0-view.ts";
 import { roomWatch } from "../src/room-watch.ts";
-import { residentRoom } from "../src/room-actor.ts";
+import { residentRoom } from "../src/room-visit.ts";
 import { resolve } from "../runtime/activity.mjs";
 import { worldCheckpoint } from "../runtime/checkpoint.mjs";
 import { busy as deviceBusy } from "../runtime/device.mjs";
@@ -29,7 +29,7 @@ const defaults=()=>({
 });
 const keys=Object.keys(defaults());
 
-export class ActorRuntime extends ObservationClock {
+export class ResidentRuntime extends ObservationClock {
   static residence="hd0";
 
   async attach(saved,now,options) {
@@ -121,7 +121,7 @@ export class ActorRuntime extends ObservationClock {
         if (!this.until) continue;
         if (turn?.receipt?.stage==="started")
           turn.receipt={id:turn.receipt.id,stage:"completed",reason:status};
-        this.actionFinished(since,now);
+        this.observer.actionFinished(since,now);
         this.until=false;
         continue;
       }
@@ -218,7 +218,7 @@ export class ActorRuntime extends ObservationClock {
     const rows=thinking ? this.turn.change.rows : this.observer.perception.pulse();
     if (rows.length) home.pulse={phase:thinking?"thinking":"batch",count:rows.reduce((n,x)=>n+x.count,0),
       objects:[...new Set(rows.map(x=>x.object))]};
-    const {mode:status,fault}=this.health();
+    const {mode:status,fault}=this.observer.health();
     return {status,auth:status==="deferred"&&fault==="auth",activity:this.activity,home,habitat,refreshAt,
       timing:{at:Math.trunc(now),since:this.since,next:Math.trunc(this.next),untilEnd:this.until,fault}};
   }
@@ -242,7 +242,7 @@ export class ActorRuntime extends ObservationClock {
   }
 
   observation(turn,clock) {
-    const {kind,start:now,scene:peer}=turn, timer=this.pause, j=this.journal;
+    const {kind,start:now,scene:peer}=turn, timer=this.observer.timerPending, j=this.journal;
     turn.answer=answer=>j.safe(j.context,answer);
     turn.finish=(end,status,fault)=>{
       // A withdrawn scene may still carry a live direct call.
@@ -268,7 +268,7 @@ export class ActorRuntime extends ObservationClock {
       previous,heard,nearbyChanges,visitor,call,onMind}=q;
     const facts={time,current,home,habitat,book,position,atEndOfSpread,desk,notice,
       lines:lines?.slice(0,24).map(x=>x.slice(0,120)),items,heard,nearbyChanges,visitor,call};
-    q.memories=this.observeMemory(turn,facts);
+    q.memories=this.observer.observeMemory(turn,facts);
     const {review}=q;
     // A visitor can leave without revoking the actor's own work.
     const live=()=>this.live(turn) && (timer || turn.receipt || peer?.valid());
@@ -362,7 +362,7 @@ export class ActorRuntime extends ObservationClock {
       this.until=reading!=null;
       this.outcome=action;
       this.notice="";
-      this.actionStarted(at,reading);
+      this.observer.actionStarted(at,reading);
     }
     if (execution.at!=null) this.record({action,status:execution.stage,at:execution.at,source:"hd0",turn:key});
     this.persist(execution);
@@ -373,8 +373,8 @@ export class ActorRuntime extends ObservationClock {
   finishTurn(turn,answer,clock) {
     const {pending,scene}=turn;
     if (pending?.via) this.until=false;
-    if (this.pause || turn.receipt) this.memory?.remember?.(turn,clock(),answer);
-    if (!scene || !this.live(turn)) return this.pause || turn.receipt ? "ok" : "expired";
+    if (this.observer.timerPending || turn.receipt) this.memory?.remember?.(turn,clock(),answer);
+    if (!scene || !this.live(turn)) return this.observer.timerPending || turn.receipt ? "ok" : "expired";
 
     const gesture=pending?.gesture;
     const text=scene.addressed && publicLine(turn.q,turn.speech,answer.note);
@@ -428,7 +428,7 @@ export class ActorRuntime extends ObservationClock {
 
   attention(now) {
     const scene=this.room.capture(), {current}=this.dwelling;
-    return {world:ActorRuntime.residence,scene,event:scene?.invitation,busy:scene?.busy,
+    return {world:ResidentRuntime.residence,scene,event:scene?.invitation,busy:scene?.busy,
       slots:this.pulseSlots,evidence:this.memory?.links?.(now)??[],
       spent:this.attended.filter(x=>x.until>now).map(x=>x.key),
       occupied:!!current,blocked:current?.id==="sleep"};

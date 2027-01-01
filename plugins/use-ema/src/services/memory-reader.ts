@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
+import { whenActorIdle } from "@prism-shadow/ema-actor";
 import { actorEvidence, type ActorEvidence, type ActorAudience } from "@prism-shadow/ema-cognition/evidence.js";
 import { ActorReader, type ActorSession, type ActorStoreChat } from "@prism-shadow/ema-transcript/reader.js";
 import {
@@ -10,7 +11,7 @@ import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { pricedModel, recordSessionBudgetSpend } from "./budget-ledger.js";
-import { whenCompanionIdle } from "./chat-session.js";
+import { actorQueueKey } from "../shared.js";
 import { publishedInstance } from "./persona-store.js";
 
 type Plan = NonNullable<ReturnType<typeof prepareMicroDream>>;
@@ -60,7 +61,7 @@ export class MemoryReaders {
     if (!job || this.flight || this.question) return;
     if (!idle && job.trigger==="user_request") {
       const life=this.cancel.signal;
-      this.waiting??=whenCompanionIdle(job.directory).then(()=>{
+      this.waiting??=whenActorIdle(actorQueueKey(job.directory)).then(()=>{
         if (life.aborted) return;
         this.waiting=undefined;
         this.drain(true);

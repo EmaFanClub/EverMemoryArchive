@@ -114,7 +114,7 @@ it("routes an inbound actor's act back to the bound plugin, never bypassing its 
   writeFileSync(cfg.configPath, '\n[model.personas.reader]\nprovider="custom"\nmodel_id="offline"\n', { flag: "a" });
   const actors = new ActorHost(dataRoot, cfg, undefined,
     async (path, init) => (await world.router.app.request(path, init)).json(), noMemory);
-  actors.actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
+  actors.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
   const mediaScratchpad = new EmaMediaScratchpad({ dir: join(dataRoot, "scratch") });
   const runtime = createCompanionRuntime({ actors, dataRoot, emaConfig: cfg, mediaScratchpad, worldClient: world });
   const moduleUrl = "data:text/javascript," + encodeURIComponent(`
@@ -140,7 +140,7 @@ it("routes an inbound actor's act back to the bound plugin, never bypassing its 
     const text = typeof prompt === "function" ? await prompt(sessionId) : prompt;
     opts!.beforeSubmit!(sessionId);
     opts!.onSubmitted?.();
-    const { act, post } = actorTools(actors.actions, sessionId, text);
+    const { act, post } = actorTools(actors.mcp, sessionId, text);
     const first = !receipts.length;
     if (first) receipts.push(await act("gallery", "buy"), await act("gallery", "next"));
     receipts.push(await post(["hello"]), await act("gallery", "back"));

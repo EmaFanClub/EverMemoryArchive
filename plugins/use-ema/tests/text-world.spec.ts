@@ -24,10 +24,9 @@ function workshop(dataRoot: string, id: string) {
   createPersona({ id, name: id, owner: "Visitor" }, globalCfg.personasDir, globalCfg);
   const file = join(getAgentStateDir(id, globalCfg), "system_config.yaml");
   writeFileSync(file, "tools: { builtin: [] }\n");
-  const actors = mountedHD0(), { actions } = actors;
-  actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
+  const actors = { ...mountedHD0(), mcpUrl: (): string | undefined => "http://localhost:17001/api/ema/mcp" };
   const runtime = { actors, dataRoot, configPath: globalCfg.configPath, personasDir: globalCfg.personasDir };
-  return { globalCfg, runtime, actions, file };
+  return { globalCfg, runtime, file };
 }
 
 it("only an ordinary private message can use the private text projection", () => {
@@ -52,14 +51,14 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
   vi.stubEnv("HOME",root);
   vi.stubEnv("USERPROFILE",root);
   try {
-    const {actions, runtime, file}=workshop(root,"demo");
+    const {runtime, file}=workshop(root,"demo");
     const prompts:string[]=[];
     const privateText="这只是本轮的最后文字。";
     const host={
       createSession:async()=>({sessionId:"offline"}),
       async run(sessionId:string, batch:{text:string}[]) {
         prompts.push(batch[0]!.text);
-        const tools=actorTools(actions,sessionId,batch[0]!.text);
+        const tools=actorTools(runtime.actors.mcp,sessionId,batch[0]!.text);
         if (prompts.length===1) await tools.post(["好。"]);
         if (prompts.length===2) {
           const remembered=await tools.recall("好。");
@@ -95,7 +94,7 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
     const web=await request();
     const log=chatStore(join(runtime.personasDir,"demo"));
     const generation=log.head()?.actorSession?.id;
-    expect(readFileSync(file,"utf8")).toContain(actions.mcpUrl!());
+    expect(readFileSync(file,"utf8")).toContain(runtime.actors.mcpUrl());
     expect(web.reply.text).toBe("好。");
     expect(web.motion).toBeUndefined();
     const spoken=await request({turnId:crypto.randomUUID(),op:"send",room});
@@ -130,7 +129,7 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
     const after=await history();
     expect(after.messages).toHaveLength(6);
     expect(after.messages.at(-1)).toMatchObject({channel:"hd0:room",text:""});
-    actions.mcpUrl=()=>undefined;
+    runtime.actors.mcpUrl=()=>undefined;
     expect((await request()).reply.text).toBe("");
     expect(prompts[3]).not.toMatch(/^(to|from|here|choice): /m);
   } finally {vi.unstubAllEnvs();rmSync(root,{recursive:true,force:true});}
@@ -168,7 +167,7 @@ it("inspects without acting, executes directly once, shares the receipt and resp
   vi.stubEnv("USERPROFILE",home);
   let actor: Awaited<ReturnType<typeof startActor>> | undefined;
   try {
-    const {actions,globalCfg,runtime}=workshop(home,"offline");
+    const {globalCfg,runtime}=workshop(home,"offline");
     const personas=globalCfg.personasDir, dir=join(personas,"offline");
     const state=join(home,"state"), spaces=join(home,"spaces"), key=hash("sha256", dir);
     const space=join(spaces,key), grant=join(space,"grant.json");
@@ -185,7 +184,8 @@ it("inspects without acting, executes directly once, shares the receipt and resp
       fail(reason) { throw Error(reason); },
     });
     const port=()=>binding()?actor:undefined;
-    const actors={actions,port,space:()=>spaces,status:()=>({state:"online" as const})};
+    const {mcp,mcpUrl}=runtime.actors;
+    const actors={mcp,mcpUrl,port,space:()=>spaces,status:()=>({state:"online" as const})};
     const before=nextAt;
     const prompts:string[]=[];
     let response="可以说泡茶，但先不做。";
@@ -193,7 +193,7 @@ it("inspects without acting, executes directly once, shares the receipt and resp
       createSession:async()=>({sessionId:"offline"}),
       run:async (sessionId:string,m:{text:string}[])=>{
         prompts.push(m[0]!.text);
-        const tools=actorTools(actions,sessionId,m[0]!.text);
+        const tools=actorTools(mcp,sessionId,m[0]!.text);
         if (prompts.length===1) {
           expect(await tools.act("room")).toMatchObject({description:expect.any(String),verbs:expect.any(Array)});
           expect(await tools.act("room","inspect")).toMatchObject({self:{activity:"休息"},

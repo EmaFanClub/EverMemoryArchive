@@ -3,7 +3,7 @@
  * spawn a process. Only a foreground desktop host can consume that request.
  * No account names, instance secrets, OS commands or guest lists in state.
  */
-import type { Disposable, EmaActor, EmaCtx, EmaWorld, EmaWorldPart } from "@prism-shadow/ema-world/interfaces.js";
+import type { Disposable, WorldCaller, EmaCtx, EmaWorld, EmaWorldPart } from "@prism-shadow/ema-world/interfaces.js";
 
 export const VRC_WORLD_ID = "vrc";
 export type VrcPhase =
@@ -106,8 +106,8 @@ export class VrcWorld implements EmaWorld {
     }));
   }
 
-  interact(_ctx: EmaCtx, actor: EmaActor, id: string, ...args: unknown[]): Disposable {
-    if (actor.agentId !== this.#agent) throw new Error("Not this companion");
+  interact(_ctx: EmaCtx, caller: WorldCaller, id: string, ...args: unknown[]): Disposable {
+    if (caller.agentId !== this.#agent) throw new Error("Not this companion");
     if (id === "home" && !args.length) return this.requestHome();
     if (this.#shared.has(id) && args.length === 1 && args[0] === "save-local") {
       this.#shelf.add(id);

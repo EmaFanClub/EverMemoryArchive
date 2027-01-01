@@ -6,12 +6,12 @@ import {
 } from '../../../ema-world-room-hd0/src/hd0-actions.ts'
 import { bookConflict } from '../../../ema-world-room-hd0/src/hd0-view.ts'
 import {
-  isPageFrame, isResidentFrame, type ActorFrame, type PageFrame,
+  isPageFrame, isResidentFrame, type ResidentInput, type PageFrame,
 } from '../../../ema-world-room-hd0/src/room-wire.ts'
 import type { Channel } from './http.ts'
 
 type Link = {
-  onEvent(frame: ActorFrame): void | boolean | Promise<void | boolean>
+  onEvent(frame: ResidentInput): void | boolean | Promise<void | boolean>
   close(reason?: string): void
 }
 type Access = {
@@ -61,7 +61,7 @@ function studio({ objects, reportOutcomes }: Access) {
       latest.use = { skill: planned ? 'break_activity' : skill, revision, serial: snapshot.home.rev }
   }
 
-  function take(frame: Extract<PageFrame, { turn: string } | { type: 'seat' }>): ActorFrame | undefined {
+  function take(frame: Extract<PageFrame, { turn: string } | { type: 'seat' }>): ResidentInput | undefined {
     // World checks the actual seat and the revision at arrival, not at invitation.
     if (frame.type === 'seat') {
       if (invitation?.turn !== frame.request.id) return
@@ -130,7 +130,7 @@ export function roomAccess(access: Access) {
         return channel.send(voiced ? { ...offer, voice: true } : offer)
       },
     })
-    async function send(frame: ActorFrame) {
+    async function send(frame: ResidentInput) {
       if (await link.onEvent(frame) === false) close()
     }
     async function weather(origin: number) {

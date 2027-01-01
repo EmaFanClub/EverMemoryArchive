@@ -1,26 +1,26 @@
 import { hash, randomBytes } from "node:crypto";
 import { TurnActions, type PostTarget, type TurnOptions, type World, type WorldPost } from "@prism-shadow/ema-action";
+import { priorWords } from "@prism-shadow/ema-cognition/evidence.js";
 import type { ActorSession, ActorStoreChat, ActorStoreMessage, ActorStoreMeta } from "@prism-shadow/ema-transcript/reader.js";
 import type { ActorStore } from "@prism-shadow/ema-transcript/store.js";
 import { postWorldMessages } from "@prism-shadow/ema-world/world-post.js";
-
-export type SessionGrants = {
-  turn: Pick<TurnActions, "here" | "resolve">;
-  validate(): void;
-};
+import type { ActorMcp } from "./mcp.js";
+import type { SessionInput } from "./session.js";
 
 export type ActionAccess = Pick<TurnOptions, "worlds" | "recall"> & {
-  host: { open(id: string, grants: SessionGrants): () => Promise<void> };
+  mcp: Pick<ActorMcp, "open">;
+  now: number;
   validate(): void;
-  priorWords(active: ActorSession): readonly string[];
 };
 
 /** These are live operations, not instructions to interpret a model's last message. */
-export function actionsFor(access: ActionAccess, privateTurn: boolean, targets?: readonly PostTarget[], room?: World) {
-  const { worlds, recall, host, validate } = access;
+export function actionsFor(access: ActionAccess, start: ActorStoreChat, store: Pick<ActorStore, "head">,
+  { privateTurn, targets, room }: SessionInput) {
+  const { worlds, recall, mcp, now, validate } = access;
   const actions = new TurnActions({
     worlds: room ? { ...worlds, room } : worlds,
-    targets, recall,
+    targets,
+    recall: recall && (query => store.head()?.resetId === start.resetId ? recall(query) : "没有找到相关经历。"),
   }, () => randomBytes(12).toString("base64url"));
 
   return {
@@ -28,12 +28,13 @@ export function actionsFor(access: ActionAccess, privateTurn: boolean, targets?:
     open(id: string, resumed: ActorSession | undefined, sent: readonly string[], cold: () => readonly string[]) {
       // A reused handle also heard earlier turns directly, even without a memory provider.
       let words: readonly (readonly string[])[] | undefined;
-      const privateWords = privateTurn ? undefined : () => words ??= resumed ? [sent, cold(), access.priorWords(resumed)] : [sent];
-      return host.open(id, {
+      const privateWords = privateTurn ? undefined : () => words ??= resumed
+        ? [sent, cold(), priorWords(start, start.personaId, now, resumed)] : [sent];
+      return mcp.open(id, {
         validate,
         turn: {
           here: actions.here,
-          // Resolve a post, act or recall now; the host must authenticate the live call before running it.
+          // Resolving a reference never skips live tool authorization.
           resolve: (tool, input) => actions.resolve(tool, input, privateWords),
         },
       });
@@ -53,7 +54,7 @@ export function recordWorldPost(store: Pick<ActorStore, "append">, seed: ActorSt
     at: new Date(sentAtMs).toISOString() }, legacy, batch, anchor);
 }
 
-export type WorldReply = {
+export type InboundRoute = {
   world: string;
   channel: string;
   request?: Parameters<typeof postWorldMessages>[0];
@@ -64,19 +65,39 @@ export type WorldReply = {
   inboundStage?(stage: "submitted" | "returned" | "handoff" | "refused" | "posted" | "uncertain" | "phone"): void;
 };
 
-/** A single reply target for this turn. A post may produce several independently durable ACKs. */
-export class Reply implements PostTarget {
+/** One inbound claim covers actions and replies. Only confirmed posts enter the transcript. */
+export class InboundClaim implements PostTarget {
   readonly label = "回复当前交谈对象：";
   readonly positions: number[] = [];
   readonly confirmed: string[];
   anchor?: ActorSession;
-  readonly #route: WorldReply;
-  #outcome?: "posted" | "uncertain";
+  readonly #route: InboundRoute;
+  #outcome?: "action" | "posted" | "uncertain";
   #error?: unknown;
 
-  constructor(route: WorldReply) {
+  constructor(route: InboundRoute) {
     this.#route = route;
     this.confirmed = route.confirmed;
+  }
+
+  action(run: World): World {
+    return async (action, args, check) => {
+      if (action === undefined || this.#outcome) return run(action, args, check);
+      // The installed World checks its live binding before reaching this boundary.
+      const receipt = await run(action, args, () => {
+        check();
+        if (this.#outcome) return;
+        this.#route.inboundStage?.("handoff");
+        this.#outcome = "action";
+      });
+      // Only an explicit rejection before provider.start may restore replay.
+      if (this.#outcome === "action" && receipt && typeof receipt === "object" &&
+        "stage" in receipt && receipt.stage === "rejected") {
+        this.#route.inboundStage?.("refused");
+        this.#outcome = undefined;
+      }
+      return receipt;
+    };
   }
 
   #mark(stage: "handoff" | "posted" | "refused" | "uncertain") {
@@ -93,8 +114,7 @@ export class Reply implements PostTarget {
       check();
       if (this.#error) return Promise.resolve({ ok: false, blocked: true });
       // World sends first and checks for interruptions only after an ACK.
-      if (this.#outcome) return request(path, init);
-      this.#mark("handoff");
+      if (!this.#outcome) this.#mark("handoff");
       if (this.#error) throw this.#error;
       handedOff = false;
       const response = request(path, init);
@@ -115,10 +135,10 @@ export class Reply implements PostTarget {
       } catch (error) { this.#error ??= error || new Error("Post archive failed"); }
       this.confirmed.push(post.text);
     });
-    if (handedOff !== undefined && !this.#outcome) {
-      if (handedOff && !receipt.blocked) this.#outcome = "uncertain";
-      this.#mark(this.#outcome ?? "refused");
-    }
+    if (handedOff && !receipt.blocked && (!this.#outcome || this.#outcome === "action")) {
+      this.#outcome = "uncertain";
+      this.#mark("uncertain");
+    } else if (handedOff !== undefined && !this.#outcome) this.#mark("refused");
     return receipt;
   }
 

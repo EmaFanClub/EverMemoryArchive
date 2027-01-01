@@ -1,9 +1,9 @@
-import type { ActorSession, ActorStoreChat } from "@prism-shadow/ema-transcript/reader.js";
+import { ActorReader, ActorStoreError, type ActorSession, type ActorStoreChat } from "@prism-shadow/ema-transcript/reader.js";
 import type { SessionMemory } from "@prism-shadow/ema-actor";
-import { actorEvidence, type ActorAudience, type ActorEvidence } from "@prism-shadow/ema-cognition/evidence.js";
+import { actorEvidence, scanDialogue, type ActorAudience, type ActorEvidence, type DialogueItem } from "@prism-shadow/ema-cognition/evidence.js";
 import type { ActorBinding, AutonomousMemory } from "@prism-shadow/ema-penguin/observation.js";
 import { actorFrame, actorProjection, recallMemory, sceneWindow, type ActorFrame } from "@prism-shadow/ema-memory";
-import { actorHistory } from "@prism-shadow/ema-memory/cognition/dialogue.js";
+import { actorHistory, dialogueRow, sizeOf, suffix } from "@prism-shadow/ema-memory/cognition/dialogue.js";
 import type { ActorEvent } from "@prism-shadow/ema-cognition/context-perception.js";
 import { cognitionFor } from "@prism-shadow/ema-cognition/profile.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
@@ -36,7 +36,6 @@ export type Memory = {
 export type Connection = {dataRoot:string;config:EmaGlobalConfig;provider:string;modelId:string};
 type ArchiveInput = MemoryInput & {
   directory:string; log?:ActorStoreChat; binding?:ActorBinding; connection?:Connection;
-  dialogue?:ActorFrame["dialogue"];
   elastic?:boolean; experience?:ActorFrame["experience"]; recorded?:ActorFrame["recorded"];
 };
 type Slice = Omit<MemoryTurn,"commit"> & Partial<Omit<ReturnType<typeof actorProjection>,"privateWords">>;
@@ -119,7 +118,15 @@ function archive(input:ArchiveInput, read?:ReturnType<typeof memoryReader>, extr
     actor, scenes:sceneWindow({directory,persona:actor}), experience,
     dialogue:source ? actorHistory(source,actor,now,audience) : [],
   };
-  if (input.dialogue) frame.dialogue = input.dialogue;
+  // Only the built-in archive may read a bounded tail for a standalone preview.
+  if (binding && !log) {
+    const tail = suffix<DialogueItem>(budget, (item, next) => sizeOf(dialogueRow(item, next)));
+    try {
+      if (scanDialogue(new ActorReader(directory), actor, now, audience, tail.add)) frame.dialogue = tail.items;
+    } catch (error) {
+      if (!(error instanceof ActorStoreError)) throw error;
+    }
+  }
   const direct=actorProjection(frame,event,budget);
   function refit(room=budget, active?:ActorSession, selected?:Parameters<typeof actorProjection>[3]) {
     const limit=Math.min(room,budget);

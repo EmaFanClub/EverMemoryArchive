@@ -12,7 +12,7 @@ import { DEFAULT_PENGUIN_PROJECT_ID as project } from "@prism-shadow/ema-penguin
 import type { Residence } from "../world-contract.js";
 import { leisureMeter } from "./budget-ledger.js";
 import { autonomousFor, defaultMemory, type Memory } from "./session-memory.js";
-import { ActorActions } from "./actor-actions.js";
+import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
 import { actorBinding } from "./actor-binding.js";
 import { observeWorld, type WorldObservation } from "@prism-shadow/ema-actor/observation.js";
 import { audienceScope } from "@prism-shadow/ema-world/settings.js";
@@ -39,7 +39,7 @@ export type ActorPort = ScenePort & Readonly<Pick<ActorBinding, "directory" | "s
   notice(world: string, valid: () => boolean): () => void;
 };
 export type Actors = Pick<ActorHost,"status"|"space"|"port"> &
-  Partial<Pick<ActorHost,"actions"|"memory"|"create"|"canEnrol"|"setEnabled"|"snapshot"|"residence"|"local">>;
+  Partial<Pick<ActorHost,"mcp"|"mcpUrl"|"requestWorld"|"mounted"|"memory"|"create"|"canEnrol"|"setEnabled"|"snapshot"|"residence"|"local">>;
 type Owner = { instance:string; enabled:boolean; resident?:string; version?:string };
 type Worker = { port:ActorPort; active(verified?:{ record:Owner; home:string }):boolean; stop(reason?: string): Promise<void> };
 type ActorSlot = { report: ActorStatus; transition?: Promise<void>; worker?: Worker };
@@ -162,7 +162,9 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
 // Enrol a published creation, not a name from a directory scan.
 // Keep the switch and the lifetime outside the exportable character package.
 export class ActorHost {
-  readonly actions = new ActorActions();
+  readonly mcp = new ActorMcp();
+  mcpUrl?: () => string | undefined;
+  mounted?(id: string): boolean;
   local?: WorldClient["local"];
   residence?: { id: string; code: Residence };
   /** Residence supported by the installed local viewer, independent of remote visits. */
@@ -177,12 +179,11 @@ export class ActorHost {
   private closed = false;
 
   constructor(private dataRoot: string, private cfg: EmaGlobalConfig, private openScene: OpenScene | undefined,
-              requestWorld?: ActorActions["requestWorld"],
+              public requestWorld?: (path: string, init: RequestInit, owner?: "actor") => Promise<unknown>,
               private readonly createMemory: (id: string) => Memory = defaultMemory,
               private readonly releaseActor?: (id: string, instance: string) => Promise<void>) {
     this.base = join(dirname(cfg.configPath),"actors");
     this.previous = join(dirname(cfg.configPath),"life");
-    this.actions.requestWorld = requestWorld;
   }
 
   // Keep the installation, not a turn's grants, archive or live handle.
@@ -204,7 +205,7 @@ export class ActorHost {
 
   private get scene() {
     const { residence, openScene } = this;
-    return residence && openScene && this.actions.mounted?.(residence.id) !== false
+    return residence && openScene && this.mounted?.(residence.id) !== false
       ? { ...residence, openScene } : undefined;
   }
 
@@ -396,7 +397,7 @@ export class ActorHost {
       // The grant lives beside the owner, not in an imported persona or in a prompt.
       const file = join(dir, "outside-grant.json");
       let channel = null;
-      const { requestWorld } = this.actions;
+      const { requestWorld } = this;
       // Existing grants are specific to QQ. A config edit cannot hand them to another World.
       const delivery = this.local?.("qqbot")?.contact?.delivery;
       if (delivery && requestWorld && existsSync(file)) {
@@ -456,7 +457,7 @@ export class ActorHost {
 
   async dispose() {
     this.closed = true;
-    this.actions.dispose();
+    this.mcp.dispose();
     const closing = [...new Set(this.memories.values())].map(async memory => memory.dispose?.());
     this.memories.clear();
     for (const slot of this.slots.values()) {

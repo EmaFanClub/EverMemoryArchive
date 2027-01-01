@@ -3,9 +3,37 @@ import * as fs from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { isMap, isSeq, parseDocument } from "yaml";
 import { ACTOR_MEMORY_MARKER, NATIVE_DIALOGUE_MARKER } from "@prism-shadow/ema-persona/sync.js";
+import type { AmspRecord } from "@prismshadow/penguin-core";
+import type { ReadCalls } from "@prism-shadow/ema-actor/mcp.js";
+import type { PenguinRunningTools } from "../index.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { getAgentStateDir, SAFE_SEGMENT_RE, toAgentId, warnNonFatal, type UseEmaRuntimeOptions } from "../shared.js";
 import { personaExists } from "./persona-store.js";
+
+// Only the first root record can attest a live call. Missing arguments mean
+// not yet visible; an empty string means that record cannot authorize a tool.
+export function readCalls(host: PenguinRunningTools): ReadCalls {
+  return session => {
+    const pending = new Map(host.listToolCalls(session).map(c => [c.toolCallId, c.name]));
+    if (!pending.size) return [];
+    const calls: ReturnType<ReadCalls>[number][] = [];
+    let compacting = false;
+    for (const record of host.liveRun(session)?.records ?? []) {
+      const { type, origin, payload: p } = record as AmspRecord;
+      if (origin?.length || !("type" in p)) continue;
+      if (type === "event_msg" && p.type === "compaction_begin") compacting = true;
+      if (type === "event_msg" && p.type === "compaction_end") compacting = false;
+      if (type !== "model_msg" || p.type !== "tool_call") continue;
+      const name = pending.get(p.tool_call_id);
+      if (name === undefined) continue;
+      pending.delete(p.tool_call_id);
+      calls.push({ toolCallId: p.tool_call_id, name, arguments: !compacting && p.name === name ? p.arguments ?? "" : "" });
+      if (!pending.size) break;
+    }
+    for (const [toolCallId, name] of pending) calls.push({ toolCallId, name });
+    return calls;
+  };
+}
 
 function endpoint(url: unknown): url is string {
   if (typeof url !== "string") return false;
@@ -39,7 +67,7 @@ export function existingActorConfig(runtime: UseEmaRuntimeOptions | undefined, c
     const raw = fs.readFileSync(file, "utf8");
     const doc = parseDocument(raw);
     if (doc.errors.length || doc.warnings.length || !isMap(doc.contents)) return;
-    const url = runtime?.actors?.actions?.mcpUrl?.();
+    const url = runtime?.actors?.mcpUrl?.();
     return {
       prefix: guide?.size ? agents : undefined,
       mcpUrl: runtime?.dataRoot && endpoint(url) ? syncEndpoint(file, url, raw, doc) : undefined,

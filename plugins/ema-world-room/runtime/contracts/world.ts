@@ -1,4 +1,4 @@
-import type { ActorSample, GroundPoint, Pair, Slot } from "./actor.ts";
+import type { BodySample, GroundPoint, Pair, Slot } from "./body.ts";
 
 // Narrow read model, not the resident wire protocol, simulation save or DOM.
 // The JavaScript world may own additional data; never import it into a solver.
@@ -47,8 +47,8 @@ export interface HouseView {
   };
 }
 export interface WorldFrame extends FrameState {
-  p: ActorSample;
-  a: ActorSample;
+  p: BodySample;
+  a: BodySample;
   mode: string;
   since: number;
   cue: string;

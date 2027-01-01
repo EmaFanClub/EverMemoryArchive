@@ -1,5 +1,5 @@
 import { assertAgentIdentity } from "@prism-shadow/ema-penguin/identity.js";
-import type { Disposable, EmaActor, EmaCtx, Id } from "@prism-shadow/ema-world";
+import type { Disposable, WorldCaller, EmaCtx, Id } from "@prism-shadow/ema-world";
 import type { EmaChannelItem } from "@prism-shadow/ema-world/channel.js";
 import type { BilibiliPublishDynamicResult } from "./login.js";
 import type { BilibiliDispatchRecord, BilibiliWorldOptions } from "./types.js";
@@ -64,13 +64,13 @@ const PART_VERBS = new Set([
 export function dispatchBilibiliInteraction(
   host: BilibiliOutboundHost,
   _ctx: EmaCtx,
-  actor: EmaActor,
+  caller: WorldCaller,
   id: Id,
   ...args: unknown[]
 ): BilibiliInteraction {
   assertAgentIdentity(host.env);
-  if (!actor || !actor.id || !actor.agentId || !actor.session) {
-    throw new Error("Invalid or unauthenticated EmaActor credentials");
+  if (!caller || !caller.id || !caller.agentId || !caller.session) {
+    throw new Error("Missing or invalid caller credentials for this action");
   }
 
   // A named action supplies its own target. A part already identifies the target.
@@ -143,7 +143,7 @@ export function dispatchBilibiliInteraction(
       ...indexed,
       id: "danmaku-out-" + dispatchId,
       channelId: "bilibili:live_room:" + roomId,
-      metadata: { type: "outbound_danmaku", roomId, actorId: actor.id },
+      metadata: { type: "outbound_danmaku", roomId, actorId: caller.id },
     };
   } else if (target.startsWith("video:") || target.startsWith("opus:")) {
     const video = requiredId(target.replace(/^(video|opus):/, ""), "targetId");
@@ -156,7 +156,7 @@ export function dispatchBilibiliInteraction(
       id: "comment-out-" + dispatchId,
       channelId: "bilibili:video:" + video,
       parentItemId: parent ? String(parent) : undefined,
-      metadata: { type: "outbound_comment", targetId: target, actorId: actor.id },
+      metadata: { type: "outbound_comment", targetId: target, actorId: caller.id },
     };
   } else if (target.startsWith("dm:")) {
     const mid = requiredId(target.slice(3), "mid");
@@ -172,7 +172,7 @@ export function dispatchBilibiliInteraction(
       id: "dynamic-" + dispatchId,
       channelId: "bilibili:dynamic:" + (host.ownerUid || "default"),
       name: message.slice(0, 30),
-      metadata: { action, actorId: actor.id },
+      metadata: { action, actorId: caller.id },
     };
   } else {
     throw new Error("Unknown Bilibili target: " + target);
@@ -192,7 +192,7 @@ export function dispatchBilibiliInteraction(
         action === "comment.like" ? "like: comment " + body.commentId + " on " + target : message,
       options: body,
       timestamp: now,
-      actorId: actor.id,
+      actorId: caller.id,
     };
     if (item) {
       host.indexSocialItem({

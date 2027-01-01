@@ -1,11 +1,7 @@
 import { Observer, type ActorAnswer, type ActorChannel, type AttentionSample, type ContactOwner, type Notebook,
   type ObservationTurn as Turn, type WorldObservation } from "@prism-shadow/ema-actor/observation.js";
-import { copies } from "@prism-shadow/ema-action/private-quote.js";
-import {
-  resumeAttention, attentionDeadline, completedDeadline, idleDeadline, restorableClock,
-} from "@prism-shadow/ema-cognition/attention.js";
+import { resumeAttention, idleDeadline, restorableClock } from "@prism-shadow/ema-cognition/attention.js";
 import type { ConversationLens, ConversationVisualPorts, RoomPort } from "@prism-shadow/ema-world/scene";
-import { actorFaults } from "@prism-shadow/ema-world/trajectory.js";
 import { acquireRuntimeLease } from "./runtime-lease.js";
 
 /** The caller binds the actor. An observation never grants access or selects an identity. */
@@ -66,7 +62,7 @@ export type ActorReport = {
   activity?: string;
   activityLabel?: string;
   nextAt: number;
-  attention: "ready" | "deciding" | "deferred";
+  attention: ReturnType<Observer["health"]>["mode"];
   reason?: string;
 };
 export interface ObservationOptions {
@@ -176,20 +172,13 @@ export class ObservationClock implements ContactOwner, LiveSource {
 
   checkpoint() {
     const {next, errors, fault, lineAttempt} = this;
-    return {next, pending: this.pause, errors, fault, lineAttempt};
+    return {next, pending: this.observer.timerPending, errors, fault, lineAttempt};
   }
 
   persist() { this.lease.commit(undefined, this.checkpoint()); }
 
-  get pause() { return this.turn?.kind === "timer"; }
-  get backoff() { return this.errors > 0 || this.fault === "budget_limit"; }
-  health() {
-    const mode: ActorReport["attention"] = this.turn ? "deciding" : this.backoff ? "deferred" : "ready";
-    const fault = this.fault === "budget_limit" || this.fault && actorFaults.turn.includes(this.fault) ? this.fault : null;
-    return {mode, fault};
-  }
   emit(_now: number, activity?: string, activityLabel?: string) {
-    const {mode: attention, fault} = this.health();
+    const {mode: attention, fault} = this.observer.health();
     this.report?.({...(activity && {activity}), ...(activityLabel && {activityLabel}),
       nextAt: this.next, attention, reason: fault ?? undefined});
   }
@@ -204,37 +193,6 @@ export class ObservationClock implements ContactOwner, LiveSource {
   record(event: Parameters<Notebook["record"]>[0]) {
     try { this.memory?.record(event); }
     catch { /* A recall failure cannot invalidate an acknowledged World effect. */ }
-  }
-
-  observeMemory(turn: Turn, facts: Record<string, unknown>) {
-    try { return this.memory?.observe({at: turn.start, kind: turn.kind, facts}); }
-    catch { return undefined; }
-  }
-
-  observation(turn: Turn, _clock: Clock): WorldObservation {
-    const facts = this.observer.includeNotices(turn, {time: new Date(turn.start * 1000).toISOString()});
-    if (this.notice) facts.notice = this.notice;
-    const memories = this.observeMemory(turn, facts);
-    turn.q = {memories};
-    if (this.pause && this.channel?.offers) turn.q.targets = this.channel.offers(this, turn.start);
-    return {
-      event: "clock", facts: {...facts, memories},
-      recipient: this.observer.recipient(turn, text => copies(text, memories)),
-    };
-  }
-
-  finishTurn(_turn: Turn, _answer: ActorAnswer, _clock: Clock): string | Promise<string> {
-    this.notice = "";
-    return "ok";
-  }
-
-  actionStarted(now: number, duration?: number) {
-    this.next = attentionDeadline(now, this.idleUntil, this.actionEnd, duration);
-    if (this.turn) this.turn.scheduled = true;
-  }
-
-  actionFinished(since: number, now: number) {
-    this.next = completedDeadline(since, now, this.next);
   }
 
   #active = 0;
@@ -301,7 +259,7 @@ export class ObservationClock implements ContactOwner, LiveSource {
     this.closed = true;
     clearTimeout(this.#timer);
     // Draining a pending submission does not make it safe to replay.
-    const deciding = this.pause;
+    const deciding = this.observer.timerPending;
     try {
       try { this.closeView?.(); }
       finally { if (this.working) await new Promise<void>(resolve => { this.#drained = resolve; }); }

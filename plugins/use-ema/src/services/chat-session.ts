@@ -8,20 +8,10 @@ import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
 import { ActorStoreError as ChatArchiveError, type ActorMessage, type ActorStoreChat } from "@prism-shadow/ema-transcript/reader.js";
 import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
+import { inActorTurn } from "@prism-shadow/ema-actor";
 import { recordWorldPost } from "@prism-shadow/ema-actor/actions.js";
-import { assertSafeId, getPersonasDir, toAgentId } from "../shared.js";
+import { actorQueueKey, assertSafeId, getPersonasDir, toAgentId } from "../shared.js";
 import { readActorProfile } from "./persona-store.js";
-
-const companionTurnChains = new Map<string, Promise<unknown>>();
-
-// Only the last segment is a Penguin identity: a-b and a_b compete for
-// one agent in this installation, not in another installation's directory.
-const turnKey = (directory: string) => path.resolve(path.dirname(directory), toAgentId(path.basename(directory)));
-
-// Only creation has no live directory to lease yet. Keep its place through enrolment.
-export function enqueueCompanionCreation<T>(directory: string, fn: () => Promise<T>) {
-  return inTurnQueue(directory, fn);
-}
 
 /**
  * Serializes all foreground actor-session mutations (World inbound batches, defer wakeups,
@@ -32,7 +22,7 @@ export function enqueueCompanionTurn<T>(
   personaId: string, fn: () => Promise<T>, personasDir: string, signal?: AbortSignal,
 ): Promise<T> {
   const directory = path.join(personasDir, assertSafeId(personaId, "persona id"));
-  return inTurnQueue(directory, async () => {
+  return inActorTurn(actorQueueKey(directory), async () => {
     // Autonomous turns and chat share this queue. The lease also covers overlapping plugin
     // instances during reload; short archive writes remain available for ACKs.
     const file = path.join(directory, ".actor-turn.sqlite");
@@ -51,34 +41,6 @@ export function enqueueCompanionTurn<T>(
       return await fn();
     } finally { lease.close(); }
   }, signal);
-}
-
-function inTurnQueue<T>(directory: string, fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-  const key = turnKey(directory);
-  const prev = companionTurnChains.get(key) ?? Promise.resolve();
-  // A queued caller may leave immediately. The queue itself always waits
-  // for its predecessor, and a started turn owns its lease until it settles.
-  return new Promise<T>((resolve, reject) => {
-    const cancel = () => reject(signal?.reason);
-    if (signal?.aborted) return cancel();
-    signal?.addEventListener("abort", cancel, { once:true });
-    const tracked = prev.then(async () => {
-      signal?.removeEventListener("abort", cancel);
-      try {
-        signal?.throwIfAborted();
-        resolve(await fn());
-      }
-      catch (error) { reject(error); }
-      finally { if (companionTurnChains.get(key) === tracked) companionTurnChains.delete(key); }
-    });
-    companionTurnChains.set(key, tracked);
-  });
-}
-
-// Follow the queue, never join it: new foreground work must not wait for a reader.
-export async function whenCompanionIdle(directory: string) {
-  const key = turnKey(directory);
-  for (let tail = companionTurnChains.get(key); tail; tail = companionTurnChains.get(key)) await tail;
 }
 
 export interface PersonaChatMessage extends ActorMessage {

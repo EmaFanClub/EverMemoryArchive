@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
 import { formatBatchToXml } from "@prism-shadow/ema-cognition/input-xml.js";
-import type { EmaCtx, EmaActor, EmaInput } from "@prism-shadow/ema-world/interfaces.js";
+import type { EmaCtx, WorldCaller, EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import {
   WebWorld,
@@ -14,7 +14,7 @@ import {
 
 describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => {
   const mockEnv = { PENGUIN_AGENT_ID: "emafanclub_ema_dev" };
-  const mockActor: EmaActor = {
+  const mockCaller: WorldCaller = {
     id: "actor-ema-companion",
     name: "Ema",
     session: "session-2026-11-08-test",
@@ -428,10 +428,10 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
         received.push(ev);
       });
 
-      world.interact(ctx, mockActor, "sess_stream_1", "stream_start");
-      world.interact(ctx, mockActor, "sess_stream_1", "token", "Hello");
-      world.interact(ctx, mockActor, "sess_stream_1", "token", " world!");
-      world.interact(ctx, mockActor, "sess_stream_1", "stream_end", "Hello world!");
+      world.interact(ctx, mockCaller, "sess_stream_1", "stream_start");
+      world.interact(ctx, mockCaller, "sess_stream_1", "token", "Hello");
+      world.interact(ctx, mockCaller, "sess_stream_1", "token", " world!");
+      world.interact(ctx, mockCaller, "sess_stream_1", "stream_end", "Hello world!");
 
       expect(received.length).toBe(4);
       expect(received[0].type).toBe("stream_start");
@@ -456,7 +456,7 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
         received.push(ev);
       });
 
-      world.interact(ctx, mockActor, "sess_avatar_1", "expression", {
+      world.interact(ctx, mockCaller, "sess_avatar_1", "expression", {
         expression: "blushing",
         motion: "nod",
         emotion: {
@@ -490,7 +490,7 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
       });
 
       // Memory graph card
-      world.interact(ctx, mockActor, "sess_cards", "card", {
+      world.interact(ctx, mockCaller, "sess_cards", "card", {
         type: "memory_graph",
         title: "Current Memory Context",
         nodes: [
@@ -501,7 +501,7 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
       });
 
       // Diary preview card
-      world.interact(ctx, mockActor, "sess_cards", "card", {
+      world.interact(ctx, mockCaller, "sess_cards", "card", {
         type: "diary_preview",
         title: "Watching the Stars",
         date: "2026-11-08",
@@ -511,7 +511,7 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
       });
 
       // Relationship timeline card
-      world.interact(ctx, mockActor, "sess_cards", "card", {
+      world.interact(ctx, mockCaller, "sess_cards", "card", {
         type: "relationship_timeline",
         title: "Our Journey",
         intimacyLevel: 0.45,
@@ -538,7 +538,7 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
         received.push(ev);
       });
 
-      world.interact(ctx, mockActor, "sess_structured", {
+      world.interact(ctx, mockCaller, "sess_structured", {
         type: "reply",
         text: "Coordinated reply with avatar expression",
         expression: {
@@ -563,10 +563,10 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
       world.start(ctx);
 
       // Emit 4 events into session
-      world.interact(ctx, mockActor, "sess_reconn", "token", "chunk 1");
-      world.interact(ctx, mockActor, "sess_reconn", "token", "chunk 2");
-      world.interact(ctx, mockActor, "sess_reconn", "token", "chunk 3");
-      world.interact(ctx, mockActor, "sess_reconn", "token", "chunk 4");
+      world.interact(ctx, mockCaller, "sess_reconn", "token", "chunk 1");
+      world.interact(ctx, mockCaller, "sess_reconn", "token", "chunk 2");
+      world.interact(ctx, mockCaller, "sess_reconn", "token", "chunk 3");
+      world.interact(ctx, mockCaller, "sess_reconn", "token", "chunk 4");
 
       const buffer = world.getEventBuffer("sess_reconn");
       expect(buffer.length).toBe(4);
@@ -589,7 +589,7 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
       expect(replayed[1].token).toBe("chunk 4");
 
       // Further live events arrive immediately
-      world.interact(ctx, mockActor, "sess_reconn", "token", "chunk 5");
+      world.interact(ctx, mockCaller, "sess_reconn", "token", "chunk 5");
       expect(replayed.length).toBe(3);
       expect(replayed[2].seqId).toBe(5);
 
@@ -601,7 +601,7 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
       const world = new WebWorld({ dbPath: ":memory:", env: mockEnv, heartbeatIntervalMs: 0 });
       world.start(ctx);
 
-      world.interact(ctx, mockActor, "sess_sse_test", "reply", "Existing message in buffer");
+      world.interact(ctx, mockCaller, "sess_sse_test", "reply", "Existing message in buffer");
 
       // Connect to SSE stream endpoint via underlying Hono app
       const response = await router.app.request(
@@ -642,13 +642,13 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
       });
       world.start(ctx);
 
-      if (prior) world.interact(ctx, mockActor, "sess_hb", "reply", "seen");
+      if (prior) world.interact(ctx, mockCaller, "sess_hb", "reply", "seen");
       const next = Promise.withResolvers<WebOutboundEvent>();
       const sub = world.subscribeSession("sess_hb", next.resolve);
       const heartbeat = await next.promise;
       sub.dispose();
 
-      world.interact(ctx, mockActor, "sess_hb", "reply", "missed");
+      world.interact(ctx, mockCaller, "sess_hb", "reply", "missed");
       const replayed: WebOutboundEvent[] = [];
       world.subscribeSession("sess_hb", (ev) => replayed.push(ev), heartbeat.seqId);
       world.dispose();
@@ -659,13 +659,13 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
   });
 
   describe("7. Authentication & Security Invariants (RFC-0001)", () => {
-    it("refuses interact without required actor credentials", () => {
+    it("refuses interact without caller credentials", () => {
       const world = new WebWorld({ dbPath: ":memory:", env: mockEnv });
       world.start(ctx);
 
       expect(() => {
         world.interact(ctx, null as never, "sess_1", "reply", "test");
-      }).toThrow("Missing actor credentials");
+      }).toThrow("Missing caller credentials");
 
       expect(() => {
         world.interact(
@@ -675,7 +675,7 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
           "reply",
           "test",
         );
-      }).toThrow("Missing actor credentials");
+      }).toThrow("Missing caller credentials");
 
       world.dispose();
     });
@@ -689,7 +689,7 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
       world.start(ctx);
 
       expect(() => {
-        world.interact(ctx, mockActor, "sess_1", "reply", "test");
+        world.interact(ctx, mockCaller, "sess_1", "reply", "test");
       }).toThrow("refusing to dispatch without an agent identity");
 
       world.dispose();
@@ -709,7 +709,7 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
         clientMetadata: { timezone: "Europe/London" },
       });
       world1.ingestMessage("persisted_session_1", "Saved message");
-      world1.interact(ctx, mockActor, "persisted_session_1", "reply", "Saved reply");
+      world1.interact(ctx, mockCaller, "persisted_session_1", "reply", "Saved reply");
       world1.dispose();
 
       // Instance 2: load from same database file

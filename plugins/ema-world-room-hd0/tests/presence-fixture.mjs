@@ -1,4 +1,4 @@
-// A disposable Actor and its actual World. Drive the production page directly;
+// A disposable resident and its actual World. Drive the production page directly;
 // the clock, bookshelf, model choices and presentation outcome are test inputs.
 import assert from "node:assert/strict";
 import { fixture, fixtureHome } from "./fixture.mjs";

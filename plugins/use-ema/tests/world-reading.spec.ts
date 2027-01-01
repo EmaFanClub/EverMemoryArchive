@@ -80,8 +80,8 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
     );
     host = withHD0(new ActorHost(home, config(), openScene, undefined, undefined,
       async (actor, instance) => world.releaseActor(actor, instance)));
-    host.actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
-    host.actions.requestWorld = async (path, init, owner) => {
+    host.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
+    host.requestWorld = async (path, init, owner) => {
       if (owner !== "actor") throw Error("Not an actor request");
       const res = await world.ownerRequest(new Request("http://world" + path, init));
       if (!res.ok) throw Error("World request failed");
@@ -98,8 +98,8 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
     text = typeof prompt === "function" ? await prompt(sessionId) : prompt;
     opts!.beforeSubmit!(sessionId);
     opts!.onSubmitted?.();
-    const calls = vi.spyOn(host.actions, "call");
-    try { await step?.(actorTools(host.actions, sessionId, text)); }
+    const calls = vi.spyOn(host.mcp, "call");
+    try { await step?.(actorTools(host.mcp, sessionId, text)); }
     catch (error) { failure = error; } // Surface assertions outside the actor's normal error handling.
     const toolCallsCount = calls.mock.calls.length;
     calls.mockRestore();

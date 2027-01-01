@@ -5,7 +5,8 @@ import { parse } from "yaml";
 import { afterEach, expect, it, vi } from "vitest";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { receiveWorld } from "@prism-shadow/ema-actor";
-import { ActorActions } from "../src/services/actor-actions.js";
+import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
+import type { Actors } from "../src/services/actor-host.js";
 import { actorConnection, resolveActorContext, type ActorContext } from "../src/services/actor-context.js";
 import { createPersona } from "../src/services/persona-store.js";
 import { getAgentStateDir } from "../src/shared.js";
@@ -24,8 +25,7 @@ function fixture(id = "scene-demo") {
   const state = getAgentStateDir(id, cfg), file = join(state, "system_config.yaml");
   const yaml = "# keep\nsystem_prompt: authored\ntools:\n  builtin: []\n  mcpServers:\n    - name: other\n      config: { command: other }\n";
   writeFileSync(file, yaml);
-  const actions = new ActorActions();
-  const actors = { actions, status: () => ({ state: "unmanaged" as const }),
+  const actors: Actors = { mcp: new ActorMcp(), status: () => ({ state: "unmanaged" as const }),
     port: () => undefined, space: () => undefined };
   const runtime = { dataRoot: root, actors };
   vi.stubGlobal("fetch", vi.fn());
@@ -36,7 +36,7 @@ function fixture(id = "scene-demo") {
     async sessionResult() { return { status:"completed" as const, text:"", error:null }; },
   };
   const load = (url?: string, projectId?: string) => {
-    actions.mcpUrl = () => url;
+    actors.mcpUrl = () => url;
     return resolveActorContext(id, cfg.personasDir, { globalCfg: cfg, runtime, projectId, provider: "fixture", modelId: "fixture" }, host);
   };
   const skill = join(state, "skills", "ema-world", "SKILL.md");

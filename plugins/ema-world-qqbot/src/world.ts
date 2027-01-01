@@ -13,7 +13,7 @@ import { resolveQQBotAppSecret } from "./config.js";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import {
-  EmaWorld, type Disposable, type EmaActor, type EmaAttachment, type EmaCtx, type ContextSink,
+  EmaWorld, type Disposable, type WorldCaller, type EmaAttachment, type EmaCtx, type ContextSink,
   type EmaInput, type Id, type SqliteWorldStore, type StoredObserverFace,
 } from "@prism-shadow/ema-world";
 import type { EmaTtsEmotion, EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/types.js";
@@ -299,7 +299,7 @@ export class QQBotWorld extends EmaWorld {
     };
   }
 
-  interact(ctx: EmaCtx, _actor: EmaActor, id: Id, ...args: unknown[]): Disposable {
+  interact(ctx: EmaCtx, _caller: WorldCaller, id: Id, ...args: unknown[]): Disposable {
     const content = typeof args[0] === "string" ? args[0] : "";
     if (content) {
       void this.replyToChannel(id, content).catch(() => {});

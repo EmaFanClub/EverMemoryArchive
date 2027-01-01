@@ -13,7 +13,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import {
   EmaWorld,
   type EmaCtx,
-  type EmaActor,
+  type WorldCaller,
   type EmaInput,
   type Disposable,
   type EmaWorldPart,
@@ -352,10 +352,10 @@ export class PenguinChannelWorld extends EmaWorld {
   }
 
   /**
-   * Interacts with a specific channel part on behalf of an EMA Actor.
+   * Requests a channel operation on behalf of the caller.
    * Enforces agent identity verification before any dispatch.
    */
-  interact(_ctx: EmaCtx, _actor: EmaActor, id: Id, ...args: unknown[]): Disposable {
+  interact(_ctx: EmaCtx, _caller: WorldCaller, id: Id, ...args: unknown[]): Disposable {
     // Strictly verify operating employee identity
     assertAgentIdentity(this.env);
 

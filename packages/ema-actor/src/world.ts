@@ -1,15 +1,30 @@
 import type { ActorStoreChat, ActorStoreMessage } from "@prism-shadow/ema-transcript/reader.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import type { ActionReceipt } from "@prism-shadow/ema-world/scene";
-import type { ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
+import { actorCurrent, type ContextPerception, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
 import { addressedElsewhere, worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
 import {
   buildPrivateTurnPrompt, buildWorldAgentTurnPrompt, buildWorldDeferElapsedPrompt,
   type BuildWorldAgentTurnPromptOptions, type PrivateTurnOptions,
 } from "@prism-shadow/ema-cognition/world-turn.js";
-import { Reply, type WorldReply } from "./actions.js";
+import type { World } from "@prism-shadow/ema-action";
+import { InboundClaim, type InboundRoute } from "./actions.js";
 import { runActorSession, type ActorConnection } from "./session.js";
-export type { ActorConnection, SessionMemory } from "./session.js";
+export { inActorTurn, whenActorIdle, type ActorConnection, type SessionMemory } from "./session.js";
+
+/** Reserve the live scene before fitting history. Pausing a residence hides
+ * its present activity, not the verified events a mounted archive can use. */
+export function perceive(binding: Parameters<typeof actorCurrent>[0], now: number, body: unknown,
+  available: number, { offline, collectExperience }: { offline?: boolean; collectExperience: boolean }) {
+  const experience: Episode[] | undefined = collectExperience ? [] : undefined;
+  const live = actorCurrent(binding, now, body, experience);
+  const block = live && !offline
+    ? "<ActorContext>" + JSON.stringify({current:live}).replaceAll("<","\\u003c") + "</ActorContext>" : undefined;
+  const size = block ? Buffer.byteLength(block) : 0;
+  const current = size <= available ? block : undefined;
+  const reserved = current ? size + 1 : 0;
+  return { current, reserved, budget: Math.max(0, available - reserved), experience };
+}
 
 /** A defer wakes the same actor without inventing a new message.
  * Only a granted reply can speak. Every World ACK is durable before the model finishes. */
@@ -27,15 +42,20 @@ export async function receiveWorld<Result extends { sessionId: string }>(
         protagonistName: paired ? options.protagonistName : undefined,
       });
 
-  const reply = new Reply({
+  const claim = new InboundClaim({
     ...event, store: connection.store, seed: start,
     incoming: batch.map((item, i) => receivedMessage(item, nowMs, i)),
   });
+  const { actions } = connection;
+  if (actions && event.action) {
+    const worlds = { [world]: claim.action(event.action), ...actions.worlds };
+    connection = { ...connection, actions: { ...actions, worlds } };
+  }
   let completed = false;
   try {
     const turn = await runActorSession(start, connection, {
-      prompt: prompt + (event.hint ?? ""), reply,
-      targets: event.request ? [reply] : undefined,
+      prompt: prompt + (event.hint ?? ""), reply: claim,
+      targets: event.request ? [claim] : undefined,
       onSubmitted() {
         context?.submitted();
         event.inboundStage?.("submitted");
@@ -93,7 +113,8 @@ function receivedMessage(item: EmaInput, now: number, index = 0): ActorStoreMess
   };
 }
 
-export type WorldIncoming = Omit<WorldReply, "seed" | "store" | "incoming"> & {
+export type WorldIncoming = Omit<InboundRoute, "seed" | "store" | "incoming"> & {
+  action?: World;
   nowMs: number;
   batch?: readonly EmaInput[];
   defer?: { waitedSeconds: number; reason?: string };

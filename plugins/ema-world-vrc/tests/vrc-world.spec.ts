@@ -1,20 +1,20 @@
 import { describe, it, expect, vi } from "vitest";
-import type { EmaActor, EmaCtx } from "@prism-shadow/ema-world/interfaces.js";
+import type { WorldCaller, EmaCtx } from "@prism-shadow/ema-world/interfaces.js";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { EmaWorldVrcPlugin, createWorld } from "../src/index.js";
 import { VrcWorld, vrcWorldId } from "../src/vrc.js";
 
-const actor: EmaActor = { agentId: "companion", id: "a", name: "a", session: "s" };
+const caller: WorldCaller = { agentId: "companion", id: "a", name: "a", session: "s" };
 const ctx = () => ({ router: new SimpleEmaRouter() }) as EmaCtx;
 const key = "wrld_00000000-0000-0000-0000-000000000001";
 describe("vrc world / foreground home entry", () => {
-  it("only mounts for the assigned actor, who cannot launch or confirm home", async ({ onTestFinished }) => {
+  it("only mounts for the assigned caller, who cannot launch or confirm home", async ({ onTestFinished }) => {
     onTestFinished(() => { vi.unstubAllEnvs(); });
     const plugin = new EmaWorldVrcPlugin();
     vi.stubEnv("EMA_VRC_AGENT_ID", " ");
     expect(plugin.world()).toBeUndefined();
     expect(createWorld).toThrow();
-    vi.stubEnv("EMA_VRC_AGENT_ID", " " + actor.agentId + " ");
+    vi.stubEnv("EMA_VRC_AGENT_ID", " " + caller.agentId + " ");
     expect(plugin.world()?.moduleUrl).toMatch(/^file:/);
     const c = ctx(), w = createWorld();
     const handle = w.start(c);
@@ -22,11 +22,11 @@ describe("vrc world / foreground home entry", () => {
       phase: "idle",
       homeConfirmed: false,
     });
-    expect(() => w.interact(c, { ...actor, agentId: "wrong" }, "home")).toThrow();
-    expect(() => w.interact(c, actor, "home", "confirm")).toThrow();
-    const request = w.interact(c, actor, "home");
+    expect(() => w.interact(c, { ...caller, agentId: "wrong" }, "home")).toThrow();
+    expect(() => w.interact(c, caller, "home", "confirm")).toThrow();
+    const request = w.interact(c, caller, "home");
     expect(w.status().phase).toBe("requested");
-    expect(() => w.interact(c, actor, "home")).toThrow();
+    expect(() => w.interact(c, caller, "home")).toThrow();
     request.dispose();
     expect(w.status().phase).toBe("idle");
     handle.dispose();
@@ -79,7 +79,7 @@ describe("vrc world / foreground home entry", () => {
   it("keeps only an explicitly shared world id; no instance credentials, favorites API or join", () => {
     const w = new VrcWorld("companion"),
       c = ctx();
-    expect(() => w.interact(c, actor, key, "save-local")).toThrow();
+    expect(() => w.interact(c, caller, key, "save-local")).toThrow();
     const home = new URL("https://vrchat.com/home/");
     const launch = new URL("launch", home);
     launch.searchParams.set("worldId", key);
@@ -88,12 +88,12 @@ describe("vrc world / foreground home entry", () => {
     expect(w.share(launch.href)).toBe(key);
     expect(w.share(world.href)).toBe(key);
     expect(vrcWorldId(world.href + "/")).toBe(key);
-    w.interact(c, actor, key, "save-local");
-    w.interact(c, actor, key, "save-local");
+    w.interact(c, caller, key, "save-local");
+    w.interact(c, caller, key, "save-local");
     expect(w.status()).toMatchObject({ localFavorites: 1, phase: "idle" });
     expect(w.listParts()).toHaveLength(1);
     expect(JSON.stringify(w.listParts())).not.toContain("PRIVATE");
-    expect(() => w.interact(c, actor, key, "join")).toThrow();
+    expect(() => w.interact(c, caller, key, "join")).toThrow();
     const impostor = new URL(world);
     impostor.hostname += ".evil.invalid";
     const credentials = new URL(world);

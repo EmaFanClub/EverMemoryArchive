@@ -9,12 +9,18 @@
   "exports": {
     ".": { "types": "./dist/world.d.ts", "default": "./dist/world.js" },
     "./actions.js": "./dist/actions.js",
+    "./mcp.js": "./dist/mcp.js",
     "./observation.js": "./dist/observation.js"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "hono": "^4.13.16",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@prism-shadow/ema-action": "workspace:*",

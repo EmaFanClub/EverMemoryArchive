@@ -1,5 +1,5 @@
 import type { Focus } from "../contracts/motion.ts";
-import type { ActorPose } from "../contracts/pose.ts";
+import type { BodyPose } from "../contracts/pose.ts";
 import type { WorldFrame, HouseView } from "../contracts/world.ts";
 import { V, rot, clamp, ease, slerp } from "./math.ts";
 
@@ -19,7 +19,7 @@ export function gazeSpot(target?: string) {
 
 // A short visual request can turn the head, never teleport or turn the
 // whole character. Targets behind her can still require a separate move.
-function visualGaze(s: WorldFrame, h: HouseView, visitor: ActorPose, resident: ActorPose) {
+function visualGaze(s: WorldFrame, h: HouseView, visitor: BodyPose, resident: BodyPose) {
   const a = h.gaze;
   if (!a || a.action === "observe" || a.revision !== h.revision ||
       !(a.start <= s.now && s.now < a.until) || h.affection || s.daily ||
@@ -54,7 +54,7 @@ function getFocus(h: HouseView): Focus {
   if (!focus) standalone.set(h, (focus = {}));
   return focus;
 }
-function settle(focus: Focus, r: ActorPose, id: number, elapsed: number): null {
+function settle(focus: Focus, r: BodyPose, id: number, elapsed: number): null {
   const prev = focus.last;
   if (prev?.id !== id || elapsed < 0 || elapsed >= 1.3) {
     delete focus.last;
@@ -70,7 +70,7 @@ function settle(focus: Focus, r: ActorPose, id: number, elapsed: number): null {
 
 // Apply a speech choice after the task's own IK. Never write a hand,
 // route or pose clock, and never acknowledge a Studio glance as an E call.
-export function speechGaze(s: WorldFrame, visitor: ActorPose, resident: ActorPose): void {
+export function speechGaze(s: WorldFrame, visitor: BodyPose, resident: BodyPose): void {
   const h = s.house,
     a = h?.speechFocus;
   if (
@@ -119,8 +119,8 @@ export function speechGaze(s: WorldFrame, visitor: ActorPose, resident: ActorPos
 // book and hands owned by their existing constraints. Never pathfind here.
 export function attend(
   s: WorldFrame,
-  visitor: ActorPose,
-  resident: ActorPose,
+  visitor: BodyPose,
+  resident: BodyPose,
   focus?: Focus,
 ): number | null {
   const h = s.house;

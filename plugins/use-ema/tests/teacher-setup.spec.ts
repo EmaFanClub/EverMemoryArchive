@@ -132,7 +132,7 @@ beforeEach(async () => {
     fetchMock.mockReset().mockImplementation(async (_, init) => {
       const { agentId } = JSON.parse(String(init?.body));
       // Penguin registration creates this file; EMA only attaches its tools to an existing agent.
-      if (actor instanceof ActorHost && actor.actions.mcpUrl) {
+      if (actor instanceof ActorHost && actor.mcpUrl) {
         const state = getAgentStateDir(agentId, cfg());
         mkdirSync(state, { recursive: true });
         writeFileSync(join(state,"system_config.yaml"), "tools: { builtin: [] }\n", { flag:"wx" });
@@ -739,7 +739,7 @@ it("ships the actor in the plugin, without a second runtime or model protocol", 
 
 function offlineHost(request?: ConstructorParameters<typeof ActorHost>[3], releaseActor?: ConstructorParameters<typeof ActorHost>[5]) {
   const host = withHD0(new ActorHost(dataRoot, cfg(), openScene, request, undefined, releaseActor));
-  host.actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
+  host.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
   return host;
 }
 
@@ -749,7 +749,7 @@ function offlineActor(perform: (tools: ReturnType<typeof actorTools>, input: str
     const input=typeof prompt==="function" ? await prompt(sessionId) : prompt;
     opts!.beforeSubmit!(sessionId);
     opts!.onSubmitted?.();
-    await perform(actorTools((actor as ActorHost).actions,sessionId,input),input);
+    await perform(actorTools((actor as ActorHost).mcp,sessionId,input),input);
     return { sessionId, createdNewSession:!opts!.sessionId,
       text:"", thinking:"", toolCallsCount:1, metrics:{
         ...emptyMetrics(),promptTokens:200,responseTokens:30,totalTokens:230,

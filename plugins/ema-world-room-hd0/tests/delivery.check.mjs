@@ -119,17 +119,17 @@ for (const phase of ["opening","submitting"]) test("old "+phase+" checkpoint is 
   journal.finish(old,now,"ok");
   save(join(home,"resume.json"),{next:old.next,courseTurn,course:{scope:digest(home),
     last:{via:"phone",result:"attempt",phase},social:{born:now,theme:"还想着下次见面"}}});
-  const actor=await fixture({home,now:++now,clock,observe});
+  const resident=await fixture({home,now:++now,clock,observe});
   try {
-    await actor.tick(++now);
-    assert.equal(actor.delivery,null);
+    await resident.tick(++now);
+    assert.equal(resident.delivery,null);
     assert.equal(observe.mock.callCount(),0);
     assert.equal(page(home,now).rows[0].outbound.delivery,phase==="submitting"?"uncertain":"cancelled");
-    const restored=actor.lease.read();
+    const restored=resident.lease.read();
     assert.equal(restored.course,undefined);
     assert.equal(restored.courseTurn,undefined);
     assert.equal(Object.values(restored.lingering)[0].text,"还想着下次见面");
-  } finally { await actor.close(); }
+  } finally { await resident.close(); }
 });
 
 for (const [expected,cases] of Object.entries({

@@ -9,8 +9,8 @@ const loc = (w) => [w.x, w.z],
   angle = (a, b) => Math.atan2(b.x - a.x, a.z - b.z);
 const exit = { x: 3.54, z: 1.19 },
   desk = { x: 4.118, z: 0.921 };
-function actor(x, z, yaw) {
+function createBody(x, z, yaw) {
   return { x, z, yaw, phase: 0, speed: 0 };
 }
 
-export { loc, ob, sight, turn, actor, desk, d, exit, angle, clamp };
+export { loc, ob, sight, turn, createBody, desk, d, exit, angle, clamp };

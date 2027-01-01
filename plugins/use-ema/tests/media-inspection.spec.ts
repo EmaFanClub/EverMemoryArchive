@@ -6,7 +6,6 @@ import { DEFAULT_BUDGET_POLICY } from "@prism-shadow/ema-budget/pricing-policy.j
 import { EmaBudgetLedger } from "@prism-shadow/ema-budget";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { BilibiliWorld } from "../../ema-world-bilibili/src/world.js";
-import { ActorActions } from "../src/services/actor-actions.js";
 import { mediaWorlds } from "../src/services/media-worlds.js";
 
 // Only run the page's metadata projection, never navigation or a browser.
@@ -47,10 +46,9 @@ it.each([
   const handle = world.start({router});
   try {
     const url = "https://www.bilibili.com/video/BV1XL1AzZERs";
-    const actions = new ActorActions();
-    actions.mounted = id => id === "bilibili";
-    actions.requestWorld = (path, init) => router.read(path, init);
-    const { bilibili } = mediaWorlds("demo", actions, { batch: [{
+    const { bilibili } = mediaWorlds("demo", {
+      mounted: id => id === "bilibili", requestWorld: (path, init) => router.read(path, init),
+    }, { batch: [{
       world: "qqbot", id: "one", partId: "demo", timestamp: 1, sender: {id: "sender", name: "示例"},
       content: url,
     }] }, { online: true });

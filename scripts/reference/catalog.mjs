@@ -23,7 +23,7 @@ const packages = {
   "ema-actor": [
     "内部能力",
     "从世界来信、私聊或自主观察进入同一个角色会话。在模型运行中发言或行动，按真实回执提交。",
-    "[接收来信](../../packages/ema-actor/src/world.ts)或[选择观察时机](../../packages/ema-actor/src/observation.ts)，把[记忆](#interfaces/SessionMemory)和[可用动作](../../packages/ema-actor/src/actions.ts)交给[角色会话](../../packages/ema-actor/src/session.ts)。[宿主](#packages/use-ema)提供运行授权、模型连接和读写能力。",
+    "[接收来信](../../packages/ema-actor/src/world.ts)或[选择观察时机](../../packages/ema-actor/src/observation.ts)，把感知和[记忆](#interfaces/SessionMemory)交给[角色会话](../../packages/ema-actor/src/session.ts)。[本轮动作](../../packages/ema-actor/src/actions.ts)经 [MCP](#interfaces/ActorMcp) 核实后执行。[宿主](#packages/use-ema)提供授权、模型连接和读写能力。",
     "actor",
   ],
   "ema-transcript": [
@@ -94,7 +94,7 @@ const packages = {
   ],
   "use-ema": [
     "接入",
-    "在 Penguin 中运行角色与世界服务，提供管理接口、角色工具、技能和命令。",
+    "在 Penguin 中运行角色与世界服务，挂载角色工具，提供管理接口、技能和命令。",
     "不安装[工坊](#packages/ema-studio)也能运行。服务收集世界声明和角色卡，把来信交给对应角色。只有一个合格的[住处](world.md#hd0-与-room)时才接入；Room 在访客打开配对房间时才启动。",
     "boot",
   ],
@@ -180,7 +180,7 @@ const contracts = [
   }],
   [host + "index.ts", "boot", {
     PenguinConfig: "Penguin 向插件提供数据根目录、监听地址和实际端口。宿主据此为角色配置本机 MCP 入口。",
-    PenguinRunningTools: "按会话查询正在执行的工具调用和本轮事件。宿主核对主任务的调用编号、工具名和完整参数。",
+    PenguinRunningTools: "按模型会话查询运行中的工具和任务事件。宿主只向 Actor 提供当前调用的编号、工具名和对应主任务的实参。",
     PenguinAppData: "按项目和应用标识查询数据、缓存和状态目录。",
     PenguinSetupUsage: "按项目、会话和时间范围查询每日费用。",
   }],
@@ -209,7 +209,7 @@ const contracts = [
     EmaWorldMediaEnrichRequest: "按世界、频道和原消息编号为待组批的来信补附件。未补入时不另发来信。",
   }],
   [world + "interfaces.ts", "world", {
-    EmaActor: "适配器收到的操作方标识和会话信息，不是宿主托管的角色实例。",
+    WorldCaller: "一次 World 操作由谁发起。携带调用方标识、显示名、会话和 Agent 编号，不授予权限。",
     EmaWorld: "世界适配器的启动、交互与资源释放接口。",
     EmaCtx: "适配器启动时取得的路由器和可选服务。托管模式下输入队列留在宿主。",
     EmaInput: "一次输入的来源、说话人、时间和消息编号。收到输入不表示角色已处理或已将它入档。",
@@ -265,19 +265,20 @@ const contracts = [
   [world + "scene.ts", "boot:打开与关闭房间", {
     RoomPort: "住处的来访接口。watch 订阅只读实况，open 建立互动连接。订阅不等于加入现场。",
     RoomPeer: "一次来访的对端。住处通过它向原页发送现场消息或关闭连接。",
-    RoomSession: "住处接收原页事件的连接。它不是角色的前台会话。HD0 在[住户端](../../plugins/ema-world-room-hd0/src/room-actor.ts)处理事件。",
+    RoomSession: "住处接收原页事件的连接。它不是角色的前台会话。HD0 在[住户端](../../plugins/ema-world-room-hd0/src/room-visit.ts)处理事件。",
   }],
   [world + "world-state.ts", "world", {
     WorldState: "某一时刻的位置、活动、物件和上一次操作结果。快照用来描述现场，不授予行动权。",
   }],
-  [host + "services/actor-actions.ts", "actor:任务与回复", {
-    ActorTool: ["角色的三种工具：发言、行动、回忆。宿主核对本轮任务、工具名、调用编号和完整参数。", "ActorActions.open", "ActorActions.call"],
+  [actor + "mcp.ts", "actor:任务与回复", {
+    ActorMcp: ["为正在运行的角色会话登记本轮动作。核对同一任务的调用编号、工具名和完整参数，执行前复核授权。", "ActorMcp.routes", "ActorMcp.open", "ActorMcp.call"],
+    ActorTool: "角色能使用的三种工具：发言、行动和回忆。可选对象与操作以本轮授权为准。",
   }],
   [action + "index.ts", "actor:任务与回复", {
     ActionInputs: ["发言用 `to`，行动用 `here`，回忆用 `from`。引用只在本轮有效，按实际授予的能力生成。", "TurnActions.resolve"],
     PostInput: "向本轮可达的对象发言。正文按段提交，工坊和 Room 私聊合成一句台词，QQ 回复逐条发送。",
     ActInput: "本轮的 `here` 可查询世界；`world` 指定其中一个，`action` 和按需提供的 `args` 说明要做什么。知道操作时可以直接调用。",
-    TurnActions: ["为获准的对象、世界和回忆来源分配引用。解析只选出操作；宿主核实调用，发往外部前再检查私话，结果由目标或世界返回。", "TurnActions.resolve"],
+    TurnActions: ["为获准的对象、世界和回忆来源分配引用。解析只选出操作；Actor 核实调用，发往外部前再检查私话，结果由目标或世界返回。", "TurnActions.resolve"],
     PostTarget: "一个发言目标及其处理函数。回复、当面说话和主动联系分别授予，不能用一个目标代替另一个。",
     Worlds: ["按名称列出本轮实际开放的世界。执行前若该世界已经更换，原操作失效。", "worldNames", "TurnActions.resolve"],
   }],
@@ -292,10 +293,10 @@ const contracts = [
     WorldIncoming: ["来自同一世界、同一频道的一批来信，或不带新来信的延迟提醒。只有授予回复权才提供回复目标。", "receiveWorld"],
   }],
   [actor + "actions.ts", "actor:提交与回执", {
-    Reply: ["本轮发回原频道的目标。确认一条，入档一条；整轮结束时只补记尚未写入的来信。", "Reply.post", "recordWorldPost", "Reply.remaining"],
+    InboundClaim: ["同一批来信的行动和回复共用交接记录。查询动作不算执行；只有世界确认的发言才写成回复。", "InboundClaim.action", "InboundClaim.post", "recordWorldPost", "InboundClaim.remaining"],
   }],
   [actor + "session.ts", "actor:任务与回复", {
-    ActorConnection: ["宿主提供本轮感知、记忆、模型连接、授权检查和读写能力。世界来信与私聊共用会话，分别处理发言。", "receiveWorld", "receivePrivate"],
+    ActorConnection: ["宿主提供现场来源、记忆实现、模型连接、授权检查和读写能力。世界来信与私聊共用会话，分别处理发言。", "receiveWorld", "receivePrivate"],
     SessionMemory: "按本轮实际接通的模型会话选取记忆。可接收接单、提交或失败通知。现场不依赖记忆。",
   }, actor + "world.ts"],
   [transcript + "reader.ts", "actor:游标与传输", {

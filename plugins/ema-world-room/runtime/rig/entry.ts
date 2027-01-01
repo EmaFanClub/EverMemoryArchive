@@ -1,6 +1,6 @@
 import type { Group } from "three";
-import type { Slot } from "../contracts/actor.ts";
-import type { ActorPose } from "../contracts/pose.ts";
+import type { Slot } from "../contracts/body.ts";
+import type { BodyPose } from "../contracts/pose.ts";
 import type { RigAssets, RigPair, HandContact } from "../contracts/rig.ts";
 import type { MotionSource } from "../contracts/motion.ts";
 import type { WorldFrame, MotionConfig } from "../contracts/world.ts";
@@ -10,7 +10,7 @@ import { roomGesture } from "./room-gesture.mjs";
 import { attend } from "./attention.ts";
 import { makeInterior } from "./indoor-light.mjs";
 import { windowDisplay } from "../scene/window-preview.mjs";
-import { createMotionComposer } from "./actor-runtime.ts";
+import { createBodyComposer } from "./body-motion.ts";
 import { createLocomotion } from "./locomotion.ts";
 import { deskLayer, cueLayer, standingEmbrace, fixtureLayer } from "./body-layers.ts";
 import { X, Q, turn, pitch, ease, pulse, blend } from "./math.ts";
@@ -40,7 +40,7 @@ export { loadSnow, decode } from "./avatar.mjs";
 
 export function createRoomRig(stage: Group, assets: RigAssets, onFault?: (stage: string) => void) {
   let preflighting = false;
-  const motion = createMotionComposer({
+  const motion = createBodyComposer({
     onFault:
       onFault &&
       ((key) => {
@@ -139,7 +139,7 @@ export function createRoomRig(stage: Group, assets: RigAssets, onFault?: (stage:
           const prior = sitting(7.45 + 2.02 * Math.sin(t * 1.79));
           prior.hip.y -= 0.012;
           prior.feet = restingLegs(prior.hip, prior.q, 1, true, t);
-          p[1] = blend<ActorPose>(prior, p[1], ease(0, 0.42, places.age));
+          p[1] = blend<BodyPose>(prior, p[1], ease(0, 0.42, places.age));
         }
       });
     layer("activity", (p) => {
@@ -204,7 +204,7 @@ export function createRoomRig(stage: Group, assets: RigAssets, onFault?: (stage:
         tuft.quaternion.slerp(hairRest[k], 0.9 * stroking.touch);
         tuft.updateMatrixWorld(true);
       }
-      const foldEar = (idx: Slot, pose: ActorPose) => {
+      const foldEar = (idx: Slot, pose: BodyPose) => {
         if (!pose.patEar) return;
         const ear = actors[idx].B["Rabbit_Ear" + pose.patEar.side];
         if (!ear?.parent) return;

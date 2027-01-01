@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
 import type { PersistentSessionOptions } from "@prism-shadow/ema-penguin/sse-stream.js";
-import { ActorActions } from "../src/services/actor-actions.js";
+import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
 import { noMemory } from "../src/services/session-memory.js";
 import { actorTools } from "./actor-tools.js";
 import { chatStore } from "../src/services/chat-session.js";
@@ -25,17 +25,17 @@ beforeEach(() => {
 vi.mock("../src/services/actor-context.js", async original => ({
   ...await original<typeof import("../src/services/actor-context.js")>(),
   resolveActorContext: async () => {
-    const actions = Object.assign(new ActorActions(), { requestWorld: request });
+    const mcp = new ActorMcp();
     const chat = { personaId: "fixture", agentId: "fixture", title: "test", updatedAt: new Date().toISOString(), messages: [] };
     return {
-      safeId: "fixture", directory, instance: "published", actions, chat, memory: noMemory(),
+      safeId: "fixture", directory, instance: "published", actors: { mcp, requestWorld: request }, chat, memory: noMemory(),
       installation: () => undefined, mcpUrl: "offline", projectId: "test", identity: "fixture",
       encounter: { remote: () => ({ finish, worlds: { invitation } }) },
       transport: { kind: "penguin", client: {
         async runInPersistentSession(prompt: string, options: PersistentSessionOptions) {
           options.beforeSubmit?.("offline");
           options.onSubmitted?.();
-          return { sessionId: "offline", ...await run(actorTools(actions, "offline", prompt), chat) };
+          return { sessionId: "offline", ...await run(actorTools(mcp, "offline", prompt), chat) };
         },
       } },
     };

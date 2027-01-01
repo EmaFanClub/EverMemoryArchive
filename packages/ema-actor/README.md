@@ -2,7 +2,7 @@
 
 **从入口读起。** [世界来信与私聊](src/world.ts)分别由 `receiveWorld` 和 `receivePrivate` 处理。无人说话时，[`Observer`](src/observation.ts) 根据感知和注意力决定何时观察，由 `observeWorld` 把现场交给同一个角色。
 
-[角色会话](src/session.ts)按实际接通的模型会话补入记忆。[本轮动作](src/actions.ts)把可达对象、可操作的世界和可查回的记忆交给 `TurnActions`。[宿主](../../plugins/use-ema/src/services/actor-actions.ts)核验正在运行的工具调用，动作和回复不等模型终稿。
+[角色会话](src/session.ts)按实际接通的模型会话补入记忆。[本轮动作](src/actions.ts)把获准的目标、世界和记忆来源交给 `TurnActions`。宿主从 [`./mcp.js`](src/mcp.ts) 加载 `ActorMcp`，提供[当前任务的调用记录](../../plugins/use-ema/src/services/penguin-tools.ts)。核实请求后就能执行，不等模型终稿。
 
 [世界确认的发言](../../docs/reference/actor.md#提交与回执)即时写入[会话库](../ema-transcript/src/store.ts)，整轮成功才保存进度和可续句柄。见[群友问到哪一页、独处时翻页](../../docs/reference/actor.md#任务与回复)。
 

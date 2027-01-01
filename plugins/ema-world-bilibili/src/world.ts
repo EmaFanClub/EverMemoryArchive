@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  EmaWorld, type Disposable, type EmaActor, type EmaCtx, type EmaWorldPart, type Id,
+  EmaWorld, type Disposable, type WorldCaller, type EmaCtx, type EmaWorldPart, type Id,
 } from "@prism-shadow/ema-world";
 import type {
   EmaActionDoc, EmaChannelItem, EmaNode, EmaTemporalEnvelope,
@@ -424,7 +424,7 @@ export class BilibiliWorld extends EmaWorld {
       inspectVideo: (opt) => self.inspectVideo(opt),
       watchVideoFrames: (opt) => self.watchVideoFrames(opt),
       listenVideoAudio: (opt) => self.listenVideoAudio(opt),
-      interact: (a, id, ...args) => self.interact(ctx, a, id, ...args),
+      interact: (caller, id, ...args) => self.interact(ctx, caller, id, ...args),
     });
 
     const routeHandleWildcard = ctx.router.serve(
@@ -489,7 +489,7 @@ export class BilibiliWorld extends EmaWorld {
     this.socialStore.close();
   }
 
-  interact(ctx: EmaCtx, actor: EmaActor, id: Id, ...args: unknown[]) {
+  interact(ctx: EmaCtx, caller: WorldCaller, id: Id, ...args: unknown[]) {
     return dispatchBilibiliInteraction(
       {
         env: this.env,
@@ -505,7 +505,7 @@ export class BilibiliWorld extends EmaWorld {
         indexSocialItem: (item) => this.indexSocialItem(item),
       },
       ctx,
-      actor,
+      caller,
       id,
       ...args,
     );

@@ -1,6 +1,6 @@
 import type { Quaternion } from "three";
-import type { ActorSample, GroundPoint, MotionSample, Slot } from "../contracts/actor.ts";
-import type { ActorPose } from "../contracts/pose.ts";
+import type { BodySample, GroundPoint, MotionSample, Slot } from "../contracts/body.ts";
+import type { BodyPose } from "../contracts/pose.ts";
 import type { WorldFrame, MotionConfig } from "../contracts/world.ts";
 import type { createWalking } from "./walking.ts";
 
@@ -8,11 +8,11 @@ type LocomotionInputs = Pick<
   ReturnType<typeof createWalking>,
   "moveFeet" | "balance" | "walkStyle" | "reachLength"
 > & {
-  crossingHeight(actor: ActorSample, normal: number): number;
-  mantle(pose: ActorPose, actor: ActorSample, slot: Slot, hasBook: boolean): ActorPose;
+  crossingHeight(body: BodySample, normal: number): number;
+  mantle(pose: BodyPose, body: BodySample, slot: Slot, hasBook: boolean): BodyPose;
   settleStanding(
-    pose: ActorPose,
-    actor: ActorSample,
+    pose: BodyPose,
+    body: BodySample,
     slot: Slot,
     facing: Quaternion,
     run: number,
@@ -32,11 +32,11 @@ export function createLocomotion({
   reachLength,
   settleStanding,
 }: LocomotionInputs) {
-  return function locomotion(s: WorldFrame, c: MotionConfig, sample: MotionSample): ActorPose {
+  return function locomotion(s: WorldFrame, c: MotionConfig, sample: MotionSample): BodyPose {
     const j = sample.slot,
       target = j ? s.p : s.a,
       t = s.now;
-    const { actor: w, seated } = sample;
+    const { body: w, seated } = sample;
     const partner = j === 1;
     const speed = Math.min(1.24, w.speed),
       x = w.x,

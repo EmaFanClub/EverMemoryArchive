@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMotionComposer } from "../rig/actor-runtime.mjs";
+import { createBodyComposer } from "../rig/body-motion.ts";
 import { V, Q, yaw, arm, leg } from "../rig/math.mjs";
 import { attend } from "../rig/attention.mjs";
 import { roomGesture } from "../rig/room-gesture.mjs";
@@ -19,7 +19,7 @@ function base({ slot }) {
   };
 }
 test("independent hand ownership; head and voice can blend without borrowing a prop or a foot", () => {
-  const m = createMotionComposer(),
+  const m = createBodyComposer(),
     s = make();
   const [visitor, fish] = m.begin(s, base);
   m.layer("tea", () => {
@@ -70,7 +70,7 @@ test("independent hand ownership; head and voice can blend without borrowing a p
   assert.deepEqual(m.status()[1].blocked, []);
 });
 test("a free hand may wave, a book keeps its grip, listening does not reset legs", () => {
-  const m = createMotionComposer(),
+  const m = createBodyComposer(),
     s = { ...make(), tea: { phase: "served" } };
   s.house.beat = { kind: "wave", start: 2.2 };
   s.house.attention = { id: 18, start: 2, kind: "listen", duration: 4 };
@@ -92,13 +92,13 @@ test("a free hand may wave, a book keeps its grip, listening does not reset legs
     assert.equal(r.smile ?? 0, 0);
   }
 });
-test("actor-local memory survives snapshots and hot swap, not a new body, time jump or rewind", () => {
-  const old = createMotionComposer(),
+test("body motion state survives snapshots and hot swap, not a new body, time jump or rewind", () => {
+  const old = createBodyComposer(),
     s = make();
   old.begin(s, base);
   old.bodies[0].stride = { owner: s.p, feet: [{ point: V(1, 0, 0) }] };
   old.bodies[1].focus.last = { head: yaw(0.2), id: 11 };
-  const m = createMotionComposer();
+  const m = createBodyComposer();
   m.resume(old.checkpoint());
   const view = poseView(s);
   view.now += 0.04;
@@ -124,7 +124,7 @@ test("actor-local memory survives snapshots and hot swap, not a new body, time j
 });
 test("the contact pass redraws a rejected intermediate IK edit; unknown layers fail closed", () => {
   const calls = [],
-    m = createMotionComposer({ redraw: (slot, pose) => calls.push([slot, pose.hip.y]) });
+    m = createBodyComposer({ redraw: (slot, pose) => calls.push([slot, pose.hip.y]) });
   const [v] = m.begin(make(), base);
   m.startIK();
   m.layer("objectGrip", () => {
@@ -146,7 +146,7 @@ test("the contact pass redraws a rejected intermediate IK edit; unknown layers f
 
 test("throwing prop restores both bodies in place, skips stale grip and does not cancel speech", () => {
   const faults = [],
-    m = createMotionComposer({ onFault: (key) => faults.push(key) });
+    m = createBodyComposer({ onFault: (key) => faults.push(key) });
   const s = make(),
     [me, fish] = m.begin(s, base);
   m.layer("personal", () => {

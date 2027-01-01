@@ -48,12 +48,12 @@
 
 ## 从独立运行时迁移
 
-Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。[查看自主活动](../../plugins/use-ema/src/services/companion-settings.ts#L112)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../plugins/use-ema/src/services/actor-host.ts#L298)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
+Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。[查看自主活动](../../plugins/use-ema/src/services/companion-settings.ts#L112)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../plugins/use-ema/src/services/actor-host.ts#L299)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
 
-- **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../plugins/ema-world-room-hd0/resident/service.mjs) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
-- **自主活动。** 宿主只让[已登记且启用的角色](../../plugins/use-ema/src/services/actor-host.ts#L379)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../plugins/ema-world-room-hd0/tests/lifecycle.check.mjs#L57)，余额不足仍要等到续额；不重放上一次请求。
+- **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ResidentRuntime.restore`](../../plugins/ema-world-room-hd0/resident/service.mjs) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
+- **自主活动。** 宿主只让[已登记且启用的角色](../../plugins/use-ema/src/services/actor-host.ts#L380)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../plugins/ema-world-room-hd0/tests/lifecycle.check.mjs#L57)，余额不足仍要等到续额；不重放上一次请求。
 
-**已在 Penguin 登记的伙伴不要再次登记。** 更新原机程序前停止旧写入者，保留[原角色目录、实例、`owner.json` 和授权](../../plugins/use-ema/src/services/actor-host.ts#L227)，连同书库和整个 `state/` 原地接续。已暂停的伙伴仍暂停。
+**已在 Penguin 登记的伙伴不要再次登记。** 更新原机程序前停止旧写入者，保留[原角色目录、实例、`owner.json` 和授权](../../plugins/use-ema/src/services/actor-host.ts#L228)，连同书库和整个 `state/` 原地接续。已暂停的伙伴仍暂停。
 
 旧版 `writer.sqlite` 可能只作写锁，未建表时从 `resume.json` 恢复。[首次提交](../../packages/ema-penguin/src/runtime-lease.ts#L187)后，世界和角色进度以库中的 `checkpoint` 为准。保留数据库及事务日志，不要用旧 JSON 回退或直接降级。[已建表却缺少记录](../../packages/ema-penguin/src/runtime-lease.ts#L70)或库损坏时停写核查。
 
@@ -72,7 +72,7 @@ Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host
 
 旧对话和训练样本中的动作标签只作文本保留。工具仍是 [`post`、`act` 和 `recall`](actor.md#任务与回复)。把 `act({choice})` 改为 [`act({here, world, action, args})`](#http:现场行动与回忆)，没有参数时省略 `args`。例如[走到书桌旁](../../plugins/ema-world-room-hd0/src/room-turn.ts#L89)，用 `move` 配合 `args: {object: "desk"}`，不用地点名当动作。不要重放旧动作编号，也不要把上轮的 `here` 用在下一轮。
 
-[`refreshDialoguePrefix`](../../plugins/use-ema/src/services/persona-sync.ts#L278) 只更新[能完整识别的旧版说明](../../plugins/use-ema/src/services/persona-sync.ts#L138)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../plugins/use-ema/src/services/persona-sync.ts#L96)需在 Penguin 中核对。MCP [工具定义改变](../../plugins/use-ema/src/services/actor-context.ts#L193)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
+[`refreshDialoguePrefix`](../../plugins/use-ema/src/services/persona-sync.ts#L278) 只更新[能完整识别的旧版说明](../../plugins/use-ema/src/services/persona-sync.ts#L138)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../plugins/use-ema/src/services/persona-sync.ts#L96)需在 Penguin 中核对。MCP [工具定义改变](../../plugins/use-ema/src/services/actor-context.ts#L177)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
 
 ## 旧会话与回执
 
@@ -124,7 +124,7 @@ WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRunti
 
 **对话。** 构造来信时不再传 `flowState` 或维护 `EmaConversationFlowTracker`。提示词用 [`formatBatchToXml`](../../packages/ema-cognition/src/input-xml.ts) 格式化[原消息和时间](../../packages/ema-cognition/src/world-turn.ts#L122)，不加载收件队列。
 
-**主动发言。** [`WorldObservation`](../../packages/ema-actor/src/observation.ts) 的 `recipient.targets` 为 `readonly PostTarget[]`（[ema-action](../../packages/ema-action/src/index.ts)）。`post(text)` 改为 `post([text], check)`，执行前调用 `check()`。旧 QQ 主动目标缺少 [`prepare`](../../plugins/ema-world-qqbot/src/delivery.ts#L179) 时须升级至宿主同版；[被动通道不必提供 `offers`](../../packages/ema-actor/src/observation.ts#L65)。主动联系仍限一条，`queued` 只排队，[原群确认](../../plugins/ema-world-qqbot/src/delivery.ts#L47)才算发出。
+**主动发言。** [`WorldObservation`](../../packages/ema-actor/src/observation.ts) 的 `recipient.targets` 为 `readonly PostTarget[]`（[ema-action](../../packages/ema-action/src/index.ts)）。`post(text)` 改为 `post([text], check)`，执行前调用 `check()`。旧 QQ 主动目标缺少 [`prepare`](../../plugins/ema-world-qqbot/src/delivery.ts#L179) 时须升级至宿主同版；[被动通道不必提供 `offers`](../../packages/ema-actor/src/observation.ts#L66)。主动联系仍限一条，`queued` 只排队，[原群确认](../../plugins/ema-world-qqbot/src/delivery.ts#L47)才算发出。
 
 **B 站通用类型。** 插件不再转出 `createTemporalEnvelope`、`formatAgentRelativeTime`、`EmaActionDoc`、`EmaChannel`、`EmaChannelItem`、`EmaNode`、`EmaTemporalContext` 和 `EmaTemporalEnvelope`。仓内改从 [@prism-shadow/ema-world/channel.js](../../packages/ema-world/src/channel.ts) 导入。
 

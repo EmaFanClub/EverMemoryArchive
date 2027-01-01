@@ -28,9 +28,9 @@ export function endpoints(
   if (!declaration(vrc + "index.ts", "EmaWorldVrcPlugin.setup").getText().includes('"/desktop/vrc"') ||
       !declaration(vrc + "vrc-desktop.ts", "createVrcDesktop").getText().includes('req.method !== "POST"'))
     throw Error("Review VRChat desktop route");
-  const actorMcp = host + "services/actor-mcp.ts", actionsFile = host + "services/actor-actions.ts";
+  const actorMcp = "packages/ema-actor/src/mcp.ts";
   const registrations = new Map(), tools = [];
-  walk(declaration(actorMcp, "createActorMcp"), (n) => {
+  walk(declaration(actorMcp, "ActorMcp.routes"), (n) => {
     if (ts.isCallExpression(n) && n.expression.name?.text === "registerTool")
       registrations.set(n.arguments[0].text, n);
   });
@@ -199,10 +199,10 @@ export function endpoints(
         ["模块", "挂载前缀", "宿主认证", "顺序", "贡献标识", "绑定"],
         http.map(({ name, c, bind }) => [mod(name), code(c.prefix), c.auth, c.order, code(c.id), bind]),
       ),
-      fileLink(code("createActorMcp"), actorMcp) + " 只把 " + code("POST " + mcp) +
+      fileLink(code("ActorMcp.routes"), actorMcp) + " 只把 " + code("POST " + mcp) +
         " 交给 MCP SDK。请求的 `Host` 必须是回环地址，且不能带 `Origin`。表中的 `none` 表示不走工坊的用户认证。",
       link("角色工具", "interfaces/ActorTool") + "固定为发言、行动和回忆。增删 World 不改变工具名和参数结构，本轮可访问的世界和对象按实际授权提供。",
-      fileLink(code("ActorActions.call"), actionsFile) + " 先核对本轮凭证，再核对同一会话" +
+      fileLink(code("ActorMcp.call"), actorMcp) + " 先定位本轮引用，再核对同一会话" +
         link("主任务正在执行的工具调用", "interfaces/PenguinRunningTools") +
         "。工具名和完整参数必须一致。同一任务按调用编号分别受理，每个编号只用一次。排到执行时还要确认任务和调用仍然有效。",
       "## 角色的对外发言",

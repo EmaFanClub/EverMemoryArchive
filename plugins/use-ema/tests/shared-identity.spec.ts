@@ -17,7 +17,7 @@ import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-
 import { currentOrigin, originRequest, withOrigin } from "../src/services/origin-store.js";
 import { getTrajectory } from "../src/services/trajectory.js";
 import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
-import { ActorActions } from "../src/services/actor-actions.js";
+import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
 import { getAgentStateDir } from "../src/shared.js";
 import { actorTools } from "./actor-tools.js";
 import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
@@ -204,10 +204,6 @@ describe("one subject over time", () => {
     const state = getAgentStateDir(id, cfg);
     mkdirSync(state, { recursive: true });
     writeFileSync(join(state, "system_config.yaml"), "tools: { builtin: [] }\n");
-    const actions = new ActorActions();
-    actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
-    const actors = { actions, port: () => undefined,
-      space: () => undefined, status: () => ({ state: "unmanaged" as const }) };
     const browse = vi.fn(async () => { throw Error("offline"); });
     const menu = registerHubStickerAndSurfRoutes({ router: new SimpleEmaRouter() },
       { loadLatestConfig: () => cfg }, new DiscoveryShelf(browse));
@@ -215,7 +211,8 @@ describe("one subject over time", () => {
       if (owner !== "actor") throw Error("missing owner");
       return (await menu.ownerRequest(new Request("http://fixture.invalid" + path, init))).json();
     });
-    actions.requestWorld = request;
+    const actors = { mcp: new ActorMcp(), mcpUrl: () => "http://localhost:17001/api/ema/mcp", requestWorld: request,
+      port: () => undefined, space: () => undefined, status: () => ({ state: "unmanaged" as const }) };
     const host = vi
       .spyOn(PenguinServerLLMClient.prototype, "runInPersistentSession")
       .mockImplementation(async (input, options) => {
@@ -232,7 +229,7 @@ describe("one subject over time", () => {
           if (guidance) expect(prompt).toContain("<PlaceReceipt>");
           return { sessionId, createdNewSession: true, text: "", thinking: "", metrics: emptyMetrics(), toolCallsCount: 0 };
         }
-        const tools = actorTools(actions, sessionId, prompt);
+        const tools = actorTools(actors.mcp, sessionId, prompt);
         expect(await tools.act()).toMatchObject({ worlds: expect.arrayContaining(["shelf"]) });
         expect(await tools.act("shelf")).toMatchObject({ actions: { list: expect.any(String), open: expect.any(String) } });
         expect(request).not.toHaveBeenCalled();

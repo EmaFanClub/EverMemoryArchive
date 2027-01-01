@@ -121,12 +121,12 @@ describe("archive safety",()=>{
     expect(await (await f.post(web)).json()).toMatchObject({success:true,recovered:true,reply:first.reply,chat:first.chat});
     expect((await f.post({...web,message:"改词"})).status).toBe(409);
     expect(await (await f.post(request,"/receipt")).json()).toMatchObject({state:"done",recovered:false,say:""});
-    actors.actions.mounted=()=>false;
+    actors.mounted=()=>false;
     expect(await (await f.post(request,"/receipt")).json()).toEqual({state:"done",recovered:true,say:"",turnId,version:1});
     const fresh=()=>f.post({...request,turnId:randomUUID()},"/receipt").then(r=>r.json());
     expect(await fresh()).toMatchObject({state:"failed"});
     actors.residence={...actors.residence,id:"garden"};
-    actors.actions.mounted=()=>true;
+    actors.mounted=()=>true;
     expect(await fresh()).toMatchObject({state:"failed"});
     const rows=f.read().messages;
     expect(rows.map(m=>[m.world,m.channel])).toEqual([

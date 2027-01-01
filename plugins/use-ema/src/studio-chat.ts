@@ -108,7 +108,7 @@ export async function sendPersonaChatMessage(
     // The original Room client has a fixed origin. Never reinterpret its
     // scene, camera grant or text-only turn as another residence's input.
     const home = fromRoom ? actors?.residence : undefined;
-    if (fromRoom && (home?.id !== input.world || !home.code.chat || !actors?.actions?.mounted?.(home.id)))
+    if (fromRoom && (home?.id !== input.world || !home.code.chat || !actors?.mounted?.(home.id)))
       throw Error("Room unavailable");
     const handoff = options?.onMotion;
     const room = home?.code.chat?.(options?.room, handoff && (motion => {

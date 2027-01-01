@@ -65,8 +65,8 @@ export type PageFrame =
   | Report
   | { type: "result"; turn: string; status: string; detail?: { phase: string; cause?: string } };
 
-// Studio resolves its own turn before passing anything to the actor.
-export type ActorFrame =
+// Studio resolves its own turn before passing anything to the resident.
+export type ResidentInput =
   | Exclude<PageFrame, { turn: string } | { type: "leave" | "result" }>
   | { type: "leave"; shared?: boolean }
   | (Report & { outcomes?: boolean })

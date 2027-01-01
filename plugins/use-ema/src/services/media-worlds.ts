@@ -2,10 +2,10 @@ import type { ActorAudience } from "@prism-shadow/ema-cognition/evidence.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { asRecord } from "../shared.js";
 import type { World, Worlds } from "@prism-shadow/ema-action";
-import type { ActorActions } from "./actor-actions.js";
+import type { Actors } from "./actor-host.js";
 import { shelfActions } from "./reading.js";
 
-type RequestWorld = NonNullable<ActorActions["requestWorld"]>;
+type RequestWorld = NonNullable<Actors["requestWorld"]>;
 type View = { batch?: readonly EmaInput[]; discover?: boolean; audience?: ActorAudience };
 type Turn = { instance?: string; signal?: AbortSignal; online: boolean; facts?: string[] };
 const rejected = { stage: "rejected", reason: "unavailable" };
@@ -112,11 +112,11 @@ function shelf(persona: string, request: RequestWorld, audience: ActorAudience |
   };
 }
 
-export function mediaWorlds(persona: string, actions: ActorActions, view: View, turn: Turn): Worlds {
+export function mediaWorlds(persona: string, actors: Pick<Actors, "requestWorld" | "mounted">, view: View, turn: Turn): Worlds {
   const worlds: Worlds = {};
-  const { requestWorld } = actions;
+  const { requestWorld } = actors;
   if (!requestWorld || turn.signal?.aborted) return worlds;
-  if (view.batch?.length && actions.mounted?.("bilibili")) {
+  if (view.batch?.length && actors.mounted?.("bilibili")) {
     const world = bilibili(persona, view.batch, requestWorld, turn.signal);
     if (world) worlds.bilibili = world;
   }

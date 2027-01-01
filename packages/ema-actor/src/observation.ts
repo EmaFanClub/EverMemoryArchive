@@ -1,6 +1,7 @@
 import type { PostTarget, World } from "@prism-shadow/ema-action";
+import { copies } from "@prism-shadow/ema-action/private-quote.js";
 import type { ActorEvent } from "@prism-shadow/ema-cognition/context-perception.js";
-import { attentionDue, attentionDeadline, retryAttention, type AttentionState } from "@prism-shadow/ema-cognition/attention.js";
+import { attentionDue, attentionDeadline, completedDeadline, retryAttention, type AttentionState } from "@prism-shadow/ema-cognition/attention.js";
 import { Perception, type AttentionEvidence } from "@prism-shadow/ema-cognition/world-attention.js";
 import { observationPrompt } from "@prism-shadow/ema-cognition/world-turn.js";
 import type { ActorStoreChat } from "@prism-shadow/ema-transcript/reader.js";
@@ -94,7 +95,7 @@ export type ObservationTurn = {
 interface Source extends ContactOwner {
   readonly binding?: { persona: string };
   readonly actionEnd?: number;
-  readonly backoff: boolean;
+  readonly memory: Notebook | null;
   next: number;
   turn: ObservationTurn | null;
   errors: number;
@@ -105,9 +106,9 @@ interface Source extends ContactOwner {
   idleUntil(now: number): number;
   emit(now: number): void;
   attention?(now: number): AttentionSample;
-  observation(turn: ObservationTurn, clock: () => number): WorldObservation;
+  observation?(turn: ObservationTurn, clock: () => number): WorldObservation;
   observe(view: WorldObservation): Promise<ActorAnswer | void>;
-  finishTurn(turn: ObservationTurn, answer: ActorAnswer, clock: () => number): string | Promise<string>;
+  finishTurn?(turn: ObservationTurn, answer: ActorAnswer, clock: () => number): string | Promise<string>;
 }
 
 export class Observer {
@@ -118,6 +119,26 @@ export class Observer {
   readonly #source: Source;
 
   constructor(source: Source) { this.#source = source; }
+
+  get timerPending() { return this.#source.turn?.kind === "timer"; }
+  private get backoff() { return this.#source.errors > 0 || this.#source.fault === "budget_limit"; }
+
+  health() {
+    const {turn, fault} = this.#source;
+    const mode: "deciding" | "deferred" | "ready" = turn ? "deciding" : this.backoff ? "deferred" : "ready";
+    return {mode, fault: fault === "budget_limit" || fault && actorFaults.turn.includes(fault) ? fault : null};
+  }
+
+  actionStarted(now: number, duration?: number) {
+    const source = this.#source;
+    source.next = attentionDeadline(now, source.idleUntil, source.actionEnd, duration);
+    if (source.turn) source.turn.scheduled = true;
+  }
+
+  actionFinished(since: number, now: number) {
+    const source = this.#source;
+    source.next = completedDeadline(since, now, source.next);
+  }
 
   readonly hear = (world: string, valid: () => boolean) => {
     const ref = {world, valid};
@@ -163,7 +184,7 @@ export class Observer {
     const due = attentionDue({
       ...sample, change, now, next:source.next,
       foreground: !!source.delivery || this.#foreground.size > 0,
-      backoff:source.backoff, retryable:source.fault !== null && actorFaults.transport.includes(source.fault),
+      backoff:this.backoff, retryable:source.fault !== null && actorFaults.transport.includes(source.fault),
     });
     return {...due, scene:sample?.scene, change:change?.rows.length ? change : undefined};
   }
@@ -211,7 +232,11 @@ export class Observer {
       const pending = turn.pending;
       if (pending?.via && (!source.live(turn) || !channel || source.channel !== channel ||
         !await pending.start(turn.revision, clock()))) status = "expired";
-      else status = await source.finishTurn(turn, answer, clock);
+      else if (source.finishTurn) status = await source.finishTurn(turn, answer, clock);
+      else {
+        source.notice = "";
+        status = "ok";
+      }
     } catch (error) {
       if (source.closed && source.active) return;
       ({status, fault} = this.failure(turn, error, clock));
@@ -220,9 +245,29 @@ export class Observer {
     }
   }
 
+  observeMemory(turn: ObservationTurn, facts: Record<string, unknown>) {
+    try { return this.#source.memory?.observe({at: turn.start, kind: turn.kind, facts}); }
+    catch { return undefined; }
+  }
+
+  // With no physical scene, the actor can still notice the time, hear from
+  // other Worlds, recall earlier events and reach an authorised contact.
+  private clockView(turn: ObservationTurn): WorldObservation {
+    const source = this.#source;
+    const facts = this.includeNotices(turn, {time: new Date(turn.start * 1000).toISOString()});
+    if (source.notice) facts.notice = source.notice;
+    const memories = this.observeMemory(turn, facts);
+    turn.q = {memories};
+    if (this.timerPending && source.channel?.offers) turn.q.targets = source.channel.offers(source, turn.start);
+    return {
+      event: "clock", facts: {...facts, memories},
+      recipient: this.recipient(turn, text => copies(text, memories)),
+    };
+  }
+
   private admit(turn: ObservationTurn, clock: () => number) {
     const source = this.#source;
-    const view = source.observation(turn, clock);
+    const view = source.observation ? source.observation(turn, clock) : this.clockView(turn);
     const {valid, submitted} = view;
     view.valid = () => source.live(turn) && (!valid || valid()) &&
       turn.notices.every(ref => this.#notices.has(ref) && ref.valid());

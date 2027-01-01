@@ -122,6 +122,9 @@ export function toAgentId(personaId: string): string {
   return personaId.replace(/-/g, "_");
 }
 
+// a-b and a_b compete for one Penguin agent only within this installation.
+export const actorQueueKey = (directory: string) => path.resolve(path.dirname(directory), toAgentId(path.basename(directory)));
+
 export function getAgentStateDir(personaId: string, cfg: EmaGlobalConfig): string {
   return path.join(cfg.appDataDir, "agents", toAgentId(personaId), "agent_state");
 }

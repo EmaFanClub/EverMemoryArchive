@@ -19,7 +19,7 @@ import {
 } from "../src/module.js";
 import { createUseEmaRoutes, type UseEmaRoutesDeps } from "../src/routes.js";
 import { UseEmaPlugin } from "../src/index.js";
-import { ActorActions } from "../src/services/actor-actions.js";
+import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
 import type { BuiltinPersonaEntry } from "../src/persona-contract.js";
 import { WorldProcess } from "../src/world-client.js";
 
@@ -841,6 +841,8 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
           };
         },
       };
+      const hosts = vi.spyOn(ActorHost.prototype, "restore");
+      disposers.push(() => { hosts.mockRestore(); });
       await plugin.setup({
         contributions: {
           personas: [],
@@ -881,7 +883,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
           required: ["here"], additionalProperties: false, properties: { args: { type: "object" } },
         });
         // Inspect the instance reached through Hono without granting a task or faking its handler.
-        const calls = vi.spyOn(ActorActions.prototype, "call");
+        const calls = vi.spyOn(ActorMcp.prototype, "call");
         disposers.push(() => { calls.mockRestore(); });
         const unbound = await rpc("tools/call", { name: "post", arguments: { to: "expired", messages: ["not sent"] } });
         expect(unbound.isError).toBe(true);
@@ -894,10 +896,11 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         const valid = [{ here }, { here, world }, { here, world, action }, { here, world, action, args }];
         for (const input of valid) await rpc("tools/call", { name: "act", arguments: input });
         expect(calls.mock.calls.slice(1).map(([name, input]) => [name, input])).toEqual(valid.map(input => ["act", input]));
-        const actions = calls.mock.contexts[0] as ActorActions;
-        expect(actions.mcpUrl?.()).toBeUndefined();
+        const host = hosts.mock.contexts[0] as ActorHost;
+        expect(calls.mock.contexts[0]).toBe(host.mcp);
+        expect(host.mcpUrl?.()).toBeUndefined();
         config.port = 17001;
-        expect(actions.mcpUrl?.()).toBe("http://localhost:17001/api/ema/mcp");
+        expect(host.mcpUrl?.()).toBe("http://localhost:17001/api/ema/mcp");
         expect(fs.existsSync(path.join(appDataDir, "config.toml"))).toBe(true);
         expect(fs.existsSync(path.join(tmpRoot, "ema"))).toBe(false);
         expect(plugin.worldPluginRegistry.list().map((w) => w.worldId)).toEqual(["qqbot"]);

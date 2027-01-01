@@ -60,7 +60,7 @@ sleeper upright, and only then changes roles. The new sleeper's volume is
 returned with its page saved. 坐起来 keeps both on the sofa. The throw
 follows the sleeper temporarily, then restores its earlier arrangement.
 
-### Actor activities and places (v2)
+### Activities and places (v2)
 
 **物件 / O → 随身** lets either person choose a destination independently of
 reading or listening. From the sofa, 带书换地方 selects the same reader.
@@ -97,7 +97,7 @@ reservations, never page text, local paths, audio data or renderer nodes.
 
 Read the [scene entry](scene/entry.mjs) exports activityDefinitions and activeActivities(state)
 rather than scraping the menu. Use perform(state, command) and step as for
-other room actions. Actor indices are not seat indices. Example commands:
+other room actions. Body indices are not seat indices. Example commands:
 activity:task:0:read, activity:next:0, activity:pin:0, activity:listen:0,
 activity:go:0:bed, activity:go:0:desk, activity:go:0:sofa. Wait for arrival
 after each move. Use personalSnapshot(state).people for controls and
@@ -199,7 +199,7 @@ entry switches toggle entry, kitchen and reading lamp from top to bottom.
 The other bedside controls remain under **床头**. These are local lights,
 not a screen tint or an automatic schedule.
 
-`requestMemo(s, {actor, slot, op, text})` requests a trip. Actor and slot
+`requestMemo(s, {actor, slot, op, text})` requests a trip. `actor` and `slot`
 are 0/1; `op` is `post`, `done`, `open` or `remove`. Read after contact:
 `homeSnapshot(s)` exposes light levels, authorship and checks, never the
 words. `readMemo(s, slot)` returns the words explicitly. Use
@@ -602,9 +602,9 @@ Treat simulation, a visual frame and solver memory as three different lifetimes.
   tests cover alternating feet, stable ground contact, sync gaps and resets.
   The optional local asset check also measures both Snow skeletons after IK.
 
-### Actor runtime and the frame contract
+### Body motion and the frame contract
 
-The browser is a projection of the room, not an alternative decision loop. Do
+Room animates [bodies](contracts/body.ts), one per participant. The EMA Actor decides how to respond. Do
 not send a task, choose dialogue or synthesize an action from a rendering
 callback. The resident feed still owns the resident's activity.
 
@@ -616,7 +616,7 @@ callback. The resident feed still owns the resident's activity.
   visible render. A panel problem is not a reason to roll back a rig.
 - `rig/entry.ts` orchestrates support → task/props → overlays → measured
   contact IK. Do not add an unscoped final draw. Register layers in
-  `rig/actor-runtime.ts` and test them with another activity running. A
+  `rig/body-motion.ts` and test them with another activity running. A
   higher rank wins a disputed channel; ties refine in call order. A layer
   only claims values it changed. Existing curves supply their own weights;
   the composer also accepts a layer weight. The two hands and feet are
@@ -675,13 +675,13 @@ books, chat transcripts, recordings or hot-reload caches belong in this tree.
 
 Live visits use [page.ts](client/page.ts) for the visitor's choices and
 [access.ts](server/access.ts) for the pairing's grants. The
-[resident port](../../ema-world-room-hd0/src/room-actor.ts) sees only what the
+[resident port](../../ema-world-room-hd0/src/room-visit.ts) sees only what the
 visit permits. The [HD0 scene](../../ema-world-room-hd0/runtime/scene.mjs)
 confirms physical changes; the originating page confirms display.
 
 Edit the TypeScript implementation for frame orchestration, pose projection,
 per-rig motion history and composition, attention, locomotion, walking, body layers,
-rig entry and motion math. Their same-name .mjs files are compatibility
+rig entry and motion math. The remaining matching .mjs files are compatibility
 exports, not parallel implementations. No new package, generated JS, second
 renderer, loader hook or extra network request is needed.
 

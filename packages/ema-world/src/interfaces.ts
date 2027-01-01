@@ -1,8 +1,8 @@
 /**
- * @prism-shadow/ema - Core Interface Contracts
+ * @prism-shadow/ema-world - World adapter contracts
  *
  * Defines the foundational primitives for EverMemoryArchive (EMA) runtime:
- * Worlds, Actors, Context, Routers, and Transactional Input.
+ * Worlds, callers, context, routers, and transactional input.
  *
  * Conforms to RFC-0001 (Ema Worlds and Actors).
  */
@@ -22,16 +22,16 @@ export type IfaceHandle<T = unknown> = ReturnType<typeof Interface<T>>;
 export { Interface };
 
 /**
- * Actor identity representing an EMA companion agent within a session/world.
+ * Identity supplied for one World operation. This is not a session handle or an access grant.
  */
-export interface EmaActor {
-  /** Unique actor identifier within EMA */
+export interface WorldCaller {
+  /** Identifier of the caller in this World */
   readonly id: Id;
   /** Companion display name */
   readonly name: string;
-  /** Bound Penguin session ID */
+  /** Calling session identifier supplied by the adapter */
   readonly session: string;
-  /** Bound Penguin Agent ID */
+  /** Penguin agent on whose behalf the operation was requested */
   readonly agentId: string;
 }
 
@@ -214,7 +214,7 @@ export interface EmaCtx {
  *
  * Declared with Penguin's @Interface() decorator.
  * Represents an external realm (Telegram, QQ, Penguin Channel, etc.)
- * with lifecycle control and actor interaction capabilities.
+ * with lifecycle control and interactions on its parts.
  */
 @Interface()
 export abstract class EmaWorld {
@@ -240,7 +240,7 @@ export abstract class EmaWorld {
   abstract start(ctx: EmaCtx): Disposable;
 
   /**
-   * Interacts with a specific part of the world on behalf of an EMA Actor.
+   * Requests an operation on a World part on behalf of the caller.
    */
-  abstract interact(ctx: EmaCtx, actor: EmaActor, id: Id, ...args: unknown[]): Disposable;
+  abstract interact(ctx: EmaCtx, caller: WorldCaller, id: Id, ...args: unknown[]): Disposable;
 }

@@ -9,7 +9,7 @@ import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
-import { ActorActions } from "../src/services/actor-actions.js";
+import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
 import { ActorHost, runObservation } from "../src/services/actor-host.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "../src/services/budget-ledger.js";
 import { getPersonaChatState } from "../src/services/chat-session.js";
@@ -47,10 +47,10 @@ function pocket(): Memory {
 
 function fixture() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ema-port-")));
-  const actions = new ActorActions();
+  const mcp = new ActorMcp();
   const mediaScratchpad = new EmaMediaScratchpad({ dir: join(home, "scratchpad") });
   onTestFinished(() => {
-    actions.dispose();
+    mcp.dispose();
     mediaScratchpad.dispose();
     closeAllBudgetLedgers();
     vi.restoreAllMocks();
@@ -84,7 +84,6 @@ function fixture() {
   const settle = vi.fn();
   const room = vi.fn(async (action: string | undefined) => ({ id: action, stage: "completed" }));
   const turns: { text: string; sessionId: string; from?: string }[] = [];
-  actions.mcpUrl = () => "http://127.0.0.1:7364/api/ema/mcp";
   // Keep session selection, MCP authorization and archive writes real; do not contact Penguin.
   vi.spyOn(PenguinServerLLMClient.prototype, "runInPersistentSession").mockImplementation(async (prompt, options = {}) => {
     const sessionId = options.sessionId ?? "h" + turns.length;
@@ -92,7 +91,7 @@ function fixture() {
     expect(options.agentId).toBe(expectedActor);
     options.beforeSubmit?.(sessionId);
     options.onSubmitted?.();
-    const tools = actorTools(actions, sessionId, text);
+    const tools = actorTools(mcp, sessionId, text);
     if (text.includes("drop-this-turn")) throw Error("simulated disconnect");
     if (!tools.from && turns[0]?.from) await expect(tools.recall("question", turns[0].from)).rejects.toThrow("No matching EMA call");
     turns.push({ text, sessionId, from: tools.from });
@@ -107,7 +106,7 @@ function fixture() {
   function install(memory: (actor: string) => Memory) {
     const host = new ActorHost(home, cfg, () => { throw Error("offline"); }, undefined, memory);
     onTestFinished(() => host.dispose());
-    const actors = { actions, memory: host.memory.bind(host), port: () => undefined,
+    const actors = { mcp, mcpUrl: () => "http://127.0.0.1:7364/api/ema/mcp", memory: host.memory.bind(host), port: () => undefined,
       space: () => home, status: () => ({ state: "online" as const }),
       snapshot: () => ({ get recorded() { history(); return undefined; }, body }) };
     const owner = { actors, role, dataRoot: home, configPath: cfg.configPath, model,

@@ -4,10 +4,10 @@ import { ACTOR_TOOLS } from "@prism-shadow/ema-persona";
 import { hash } from "node:crypto";
 import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
 import type { WorldObservation } from "@prism-shadow/ema-actor/observation.js";
-import { actorCurrent, type ActorEvent, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
-import { priorWords, scanDialogue, type DialogueItem, type ActorAudience } from "@prism-shadow/ema-cognition/evidence.js";
-import { ActorReader, ActorStoreError, type ActorSession } from "@prism-shadow/ema-transcript/reader.js";
-import { DEFAULT_ACTOR_CONTEXT_BYTES, dialogueRow, sizeOf, suffix } from "@prism-shadow/ema-memory/cognition/dialogue.js";
+import type { ActorEvent } from "@prism-shadow/ema-cognition/context-perception.js";
+import type { ActorAudience } from "@prism-shadow/ema-cognition/evidence.js";
+import type { ActorSession } from "@prism-shadow/ema-transcript/reader.js";
+import { DEFAULT_ACTOR_CONTEXT_BYTES } from "@prism-shadow/ema-memory/cognition/dialogue.js";
 import { actorBinding, currentBinding, managedBinding } from "./actor-binding.js";
 import { buildPersonaStyleAnchorBlock, renderCompanionAgentsMd } from "@prism-shadow/ema-persona/sync.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
@@ -19,10 +19,10 @@ import { actorModelPreference, listAvailableChatModels, projectChatModel, resolv
 import { refreshDialoguePrefix } from "./persona-sync.js";
 import { publishedInstance, readActorProfile } from "./persona-store.js";
 import { presentOrigin, withOrigin, currentOrigin } from "./origin-store.js";
-import { existingActorConfig } from "./actor-mcp-config.js";
+import { existingActorConfig } from "./penguin-tools.js";
 import { archiveFor, memoryIdentity, openMemory, unmountedMemory, type Connection, type Memory } from "./session-memory.js";
 import type { Actors } from "./actor-host.js";
-import type { ActorConnection } from "@prism-shadow/ema-actor";
+import { perceive, type ActorConnection } from "@prism-shadow/ema-actor";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import type { Worlds } from "@prism-shadow/ema-action";
 import type { PersistentSessionResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
@@ -53,7 +53,7 @@ export function assembleActorTurn(
     return { ...facts, context:complete(context),
       ...(recentContext !== undefined && {recentContext:complete(recentContext)}) };
   }
-  return { ...frame, ...initial, ...preview(initial),
+  return { ...frame, ...preview(initial),
     prepare:prepare && (async ({active, ...request}: Parameters<typeof prepare>[0] & {active?:ActorSession}) => {
       const read = await prepare({...request, bound:request.bound ?? active});
       if (!read) return;
@@ -82,30 +82,14 @@ export function assembleBoundTurn(binding: ActorBinding, event: ActorEvent, now:
   const identity = withOrigin(directory, profile);
   const {log, audience} = options;
   const memory = options.memory ?? unmountedMemory;
-  const archive = archiveFor(memory);
+  const archive = !!archiveFor(memory);
   const snapshot = options.snapshot?.(binding, now);
-  const experience: Episode[] | undefined = archive ? [] : undefined;
-  const live = actorCurrent(binding, now, snapshot?.body, experience);
-  const block = live && !options.offline
-    ? "<ActorContext>" + JSON.stringify({current:live}).replaceAll("<","\\u003c") + "</ActorContext>" : undefined;
   const available = (options.ceiling ?? DEFAULT_ACTOR_CONTEXT_BYTES) - Buffer.byteLength(identity);
-  const size = block ? Buffer.byteLength(block) : 0;
-  const current = size <= available ? block : undefined;
-  const reserved = current ? size + 1 : 0;
-  const budget = Math.max(0, available - reserved);
-  // Both entry points have already bound studio:chat to this directory.
-  // Only standalone reads need a bounded tail; never open it for another provider.
-  let dialogue: DialogueItem[] | undefined;
-  if (!log && archive) {
-    const tail = suffix<DialogueItem>(budget, (item, next) => sizeOf(dialogueRow(item, next)));
-    try {
-      if (scanDialogue(new ActorReader(directory), binding.persona, now, audience, tail.add)) dialogue = tail.items;
-    } catch (error) {
-      if (!(error instanceof ActorStoreError)) throw error;
-    }
-  }
+  const { current, reserved, budget, experience } = perceive(binding, now, snapshot?.body, available, {
+    offline: options.offline, collectExperience: archive,
+  });
   const turn = openMemory(memory, {
-    directory, actor:binding.persona, projectId:project, binding, event, now, log, dialogue, audience, budget,
+    directory, actor:binding.persona, projectId:project, binding, event, now, log, audience, budget,
     instance:options.instance, connection:options.connection, elastic:options.ceiling===undefined,
     experience, recorded:archive ? snapshot?.recorded : undefined,
   });
@@ -211,7 +195,7 @@ export async function resolveActorContext(
   return {
     safeId, directory, origin, config, chat, identity, installation, ...profile,
     memory, encounter:archive?.encounter, connection, instance, projectId, provider, modelId, thinkingLevel,
-    transport, actions:runtime?.actors?.actions, mcpUrl,
+    transport, actors:runtime?.actors, mcpUrl,
   };
 }
 
@@ -271,20 +255,18 @@ export function actorConnection(ctx: ActorContext, view: Observation, store = ch
     view.validate?.();
   }
 
-  const actions = ctx.mcpUrl ? ctx.actions : undefined;
+  const actors = ctx.mcpUrl ? ctx.actors : undefined;
   const online = installed?.offline === false;
   const facts: string[] | undefined = scene?.event === "clock" && !scene.addressed && view.discover &&
-    actions?.requestWorld && ctx.instance && online ? [] : undefined;
-  if (actions && view.discover) validate();
-  const tools: Session["actions"] = actions && {
-    host: actions, validate,
+    actors?.mcp && actors.requestWorld && ctx.instance && online ? [] : undefined;
+  if (actors?.mcp && view.discover) validate();
+  const tools: Session["actions"] = actors?.mcp && {
+    mcp: actors.mcp, validate, now,
     worlds: {
       ...view.worlds,
-      ...mediaWorlds(safeId, actions, view, { instance:ctx.instance, online, signal, facts }),
+      ...mediaWorlds(safeId, actors, view, { instance:ctx.instance, online, signal, facts }),
     },
-    recall: memory.recall && (query => store.head()?.resetId === chat.resetId
-      ? memory.recall!(query) : "没有找到相关经历。"),
-    priorWords: active => priorWords(chat, safeId, now, active),
+    recall: memory.recall,
   };
   const read = !view.transient && !images?.length ? memory.prepare : undefined;
   return {

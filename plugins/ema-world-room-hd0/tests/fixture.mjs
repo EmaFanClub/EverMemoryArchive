@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { after } from "node:test";
 
 // Subscribe only for tests with an open Room; a viewer affects the heartbeat.
-export function watch(actor,monitor=true) {
+export function watch(resident,monitor=true) {
   let latest;
-  actor.watch(frame => { latest=frame; },monitor);
+  resident.watch(frame => { latest=frame; },monitor);
   return () => latest;
 }
 
@@ -22,7 +22,7 @@ export function fixtureHome() {
 
 export async function fixture({home, now = 1797696200, clock = () => now, book,
     observe = () => { throw Error("unexpected observation"); }, ...options} = {}) {
-  const { openActor } = await import("./offline.mjs");
+  const { openResident } = await import("./offline.mjs");
   const { fixtureBook } = await import("../runtime/reading.mjs");
-  return openActor(home ?? fixtureHome(), now, { book: book ?? fixtureBook(), clock, observe, ...options });
+  return openResident(home ?? fixtureHome(), now, { book: book ?? fixtureBook(), clock, observe, ...options });
 }

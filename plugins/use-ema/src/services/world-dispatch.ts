@@ -20,7 +20,7 @@ export { buildWorldAgentTurnPrompt, buildWorldDeferElapsedPrompt } from "@prism-
  * The actor owns speech, including ACKs received before a broken stream. */
 async function dispatch(ctx: ActorContext, event: Omit<WorldIncoming, "confirmed">,
   shared: ReturnType<typeof encounter.remote> | undefined,
-  source?: { original: readonly EmaInput[]; images: string[]; action?: World; discover?: boolean },
+  source?: { original: readonly EmaInput[]; images: string[]; discover?: boolean },
 ) {
   const {world, channel, batch} = event;
   const started = Date.now(), confirmed: string[] = [];
@@ -29,7 +29,7 @@ async function dispatch(ctx: ActorContext, event: Omit<WorldIncoming, "confirmed
   try {
     const connection = actorConnection(ctx, {
       audience:{world,channel}, batch:source?.original, images:source?.images,
-      worlds: source?.action ? { [world]: source.action, ...shared?.worlds } : shared?.worlds,
+      worlds: shared?.worlds,
       discover: source?.discover,
       transient: batch?.some(item => item.attachments?.some(a => a.localPath || a.fileDataBase64 || a.transcript)),
       finish({ metrics, toolCalls }) {
@@ -81,7 +81,7 @@ async function defer(
     world: event.world, channel: event.channelId, nowMs,
     defer: { waitedSeconds: event.waitedSeconds, reason: event.reason },
     options: dialogueForRoute(options?.globalCfg, ctx.safeId, event.world, event.channelId),
-    hint: shared?.hint, request: ctx.actions?.requestWorld,
+    hint: shared?.hint, request: ctx.actors?.requestWorld,
   }, shared);
 }
 
@@ -165,12 +165,12 @@ async function inbound(
       placeReceipts, inlineImagesCount: inlineImageUrls.length },
     peer: !!current.peer, perception: options?.perception, inboundStage: options?.inboundStage,
     hint: (shared?.hint ?? "") + (contact?.hint ?? ""),
-    request: contact?.canReply !== false ? ctx.actions?.requestWorld : undefined,
-  }, shared, {
-    original: batch, images: inlineImageUrls,
+    request: contact?.canReply !== false ? ctx.actors?.requestWorld : undefined,
     // Enrichment cannot redirect an installed World's grant. A reply window is separate.
     action: current.eligible && actions?.world === primaryWorld && actions.channel === primaryChannel
       ? actions.run : undefined,
+  }, shared, {
+    original: batch, images: inlineImageUrls,
     discover: route.publicShelf && current.eligible && !placeReceipts.length,
   }).finally(() => contact?.close());
 }

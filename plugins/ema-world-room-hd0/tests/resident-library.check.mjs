@@ -5,14 +5,14 @@ const { lingering }=await import("../resident/reading-awareness.mjs");
 const reflection=await import("../resident/reflection.mjs");
 const { habitat }=await import("../runtime/reading.mjs");
 
-test("restored Actors resolve the same spine against their own edition, not the last shelf loaded",async t=>{
+test("restored residents resolve the same spine against their own edition, not the last shelf loaded",async t=>{
   const now=1797696200;
-  const actors=[];
-  t.after(()=>Promise.all(actors.map(l=>l.close())));
+  const residents=[];
+  t.after(()=>Promise.all(residents.map(l=>l.close())));
   async function resident(key,title) {
     const library={key,catalog:[{id:0,version:key,title,paper:[["纸页"],["续页","短句"]]}],retired:["旧"+title]};
     const l=await fixture({library,now});
-    actors.push(l);
+    residents.push(l);
     // The real installation verifier accepts only the published edition.
     // Inject a synthetic, already-bound shelf at the restore boundary.
     l.library=library;

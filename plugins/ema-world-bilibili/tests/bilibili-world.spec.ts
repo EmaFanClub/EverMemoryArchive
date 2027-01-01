@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { SimpleEmaRouter, type EmaCtx, type EmaActor } from "@prism-shadow/ema-world";
+import { SimpleEmaRouter, type EmaCtx, type WorldCaller } from "@prism-shadow/ema-world";
 import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
 import { formatBatchToXml } from "@prism-shadow/ema-cognition/input-xml.js";
 import {
@@ -16,7 +16,7 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
   let inputBatcher: SimpleEmaInputBatcher;
   let ctx: EmaCtx;
   const mockEnv = { PENGUIN_AGENT_ID: "emafanclub_ema_dev" };
-  const mockActor: EmaActor = {
+  const mockCaller: WorldCaller = {
     id: "actor-ema-companion",
     name: "Ema Companion",
     session: "session-2026-11-08-bili-test",
@@ -449,7 +449,7 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
 
       const handle = world.start(ctx);
 
-      world.interact(ctx, mockActor, "room:123456", "danmaku", "Hello room 123456!");
+      world.interact(ctx, mockCaller, "room:123456", "danmaku", "Hello room 123456!");
       expect(dispatchedDanmaku.length).toBe(1);
       expect(dispatchedDanmaku[0].roomId).toBe("123456");
       expect(dispatchedDanmaku[0].message).toBe("Hello room 123456!");
@@ -478,18 +478,18 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
       expect(world.listParts().some((part) => part.type === "room")).toBe(false);
       const viewer = { roomId: "123456", uname: "Bob", price: 100, message: "观众的原话" };
       for (const action of ["thank_gift", "thank_superchat", "thank_guard"]) {
-        expect(() => world.interact(ctx, mockActor, "danmaku." + action, viewer)).toThrow();
-        expect(() => world.interact(ctx, mockActor, "room:123456", action, viewer)).toThrow();
-        expect(() => world.interact(ctx, mockActor, "room:123456", { ...viewer, action })).toThrow();
+        expect(() => world.interact(ctx, mockCaller, "danmaku." + action, viewer)).toThrow();
+        expect(() => world.interact(ctx, mockCaller, "room:123456", action, viewer)).toThrow();
+        expect(() => world.interact(ctx, mockCaller, "room:123456", { ...viewer, action })).toThrow();
       }
       expect(send).not.toHaveBeenCalled();
       const message = "  先把上面的问题讲完。";
-      const { completion } = world.interact(ctx, mockActor, "danmaku.send", { roomId: "123456", message });
+      const { completion } = world.interact(ctx, mockCaller, "danmaku.send", { roomId: "123456", message });
       await expect(completion).resolves.toMatchObject({ status: "accepted", message });
       expect(send).toHaveBeenCalledExactlyOnceWith("123456", message, expect.anything());
       // Literal text is not a command, even when the words happen to be a retired action name.
-      await world.interact(ctx, mockActor, "room:789012", { message: "thank_gift" }).completion;
-      await world.interact(ctx, mockActor, "danmaku.send", {
+      await world.interact(ctx, mockCaller, "room:789012", { message: "thank_gift" }).completion;
+      await world.interact(ctx, mockCaller, "danmaku.send", {
         roomId: "789013",
         message: "danmaku.thank_guard",
       }).completion;
@@ -518,14 +518,14 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
         env: mockEnv,
       });
       for (const action of ["danmaku.send", "dm.send", "comment.reply", "comment.like"]) {
-        expect(() => world.interact(ctx, mockActor, action, { message: "话", commentId: "5" }))
+        expect(() => world.interact(ctx, mockCaller, action, { message: "话", commentId: "5" }))
           .toThrow("Missing required parameter");
       }
-      expect(() => world.interact(ctx, mockActor, "unknown", "话")).toThrow("Unknown Bilibili target");
-      expect(() => world.interact(ctx, mockActor, "danmaku.send", { roomId: " ", message: "话" })).toThrow();
-      expect(() => world.interact(ctx, mockActor, "dm.send", { mid: "dm:", message: "话" })).toThrow();
+      expect(() => world.interact(ctx, mockCaller, "unknown", "话")).toThrow("Unknown Bilibili target");
+      expect(() => world.interact(ctx, mockCaller, "danmaku.send", { roomId: " ", message: "话" })).toThrow();
+      expect(() => world.interact(ctx, mockCaller, "dm.send", { mid: "dm:", message: "话" })).toThrow();
       for (const message of ["  ", { uname: "Bob" }]) {
-        expect(() => world.interact(ctx, mockActor, "danmaku.send", { roomId: "123456", message }))
+        expect(() => world.interact(ctx, mockCaller, "danmaku.send", { roomId: "123456", message }))
           .toThrow("No message text");
       }
       expect(send).not.toHaveBeenCalled();
@@ -553,13 +553,13 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
       const handle = world.start(ctx);
 
       // Video comment reply
-      world.interact(ctx, mockActor, "video:BV1xx411c7mD", "comment", "Thank you for the review!");
+      world.interact(ctx, mockCaller, "video:BV1xx411c7mD", "comment", "Thank you for the review!");
       expect(dispatchedComments.length).toBe(1);
       expect(dispatchedComments[0].targetId).toBe("video:BV1xx411c7mD");
       expect(dispatchedComments[0].message).toBe("Thank you for the review!");
 
       // Fan DM reply
-      world.interact(ctx, mockActor, "dm:1001", "dm", "Hello fan, thank you for writing!");
+      world.interact(ctx, mockCaller, "dm:1001", "dm", "Hello fan, thank you for writing!");
       expect(dispatchedDms.length).toBe(1);
       expect(dispatchedDms[0].mid).toBe("1001");
       expect(dispatchedDms[0].message).toBe("Hello fan, thank you for writing!");
@@ -582,7 +582,7 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
       const handle = world.start(ctx);
 
       expect(() => {
-        world.interact(ctx, mockActor, "room:123456", "danmaku", "包含涉黄涉赌的信息");
+        world.interact(ctx, mockCaller, "room:123456", "danmaku", "包含涉黄涉赌的信息");
       }).toThrow(BilibiliContentFilterError);
 
       handle.dispose();
@@ -604,7 +604,7 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
 
       const handle = world.start(ctx);
 
-      world.interact(ctx, mockActor, "room:123456", "danmaku", "这是一个敏感词测试");
+      world.interact(ctx, mockCaller, "room:123456", "danmaku", "这是一个敏感词测试");
       expect(dispatched).toBe("这是一个***测试");
 
       handle.dispose();
@@ -626,11 +626,11 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
       const handle = world.start(ctx);
 
       // First danmaku succeeds
-      world.interact(ctx, mockActor, "room:123456", "danmaku", "Msg 1");
+      world.interact(ctx, mockCaller, "room:123456", "danmaku", "Msg 1");
 
       // Immediate second danmaku throws minimum interval error
       expect(() => {
-        world.interact(ctx, mockActor, "room:123456", "danmaku", "Msg 2");
+        world.interact(ctx, mockCaller, "room:123456", "danmaku", "Msg 2");
       }).toThrow(BilibiliRateLimitError);
 
       handle.dispose();
@@ -654,15 +654,15 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
       const handle = world.start(ctx);
 
       // Comment rate limit
-      world.interact(ctx, mockActor, "video:BV1xx411c7mD", "comment", "Comment 1");
+      world.interact(ctx, mockCaller, "video:BV1xx411c7mD", "comment", "Comment 1");
       expect(() => {
-        world.interact(ctx, mockActor, "video:BV1xx411c7mD", "comment", "Comment 2");
+        world.interact(ctx, mockCaller, "video:BV1xx411c7mD", "comment", "Comment 2");
       }).toThrow(BilibiliRateLimitError);
 
       // DM rate limit
-      world.interact(ctx, mockActor, "dm:1001", "dm", "DM 1");
+      world.interact(ctx, mockCaller, "dm:1001", "dm", "DM 1");
       expect(() => {
-        world.interact(ctx, mockActor, "dm:1001", "dm", "DM 2");
+        world.interact(ctx, mockCaller, "dm:1001", "dm", "DM 2");
       }).toThrow(BilibiliRateLimitError);
 
       handle.dispose();
@@ -691,7 +691,7 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
 
       for (const sample of pathSamples) {
         expect(() => {
-          world.interact(ctx, mockActor, "room:123456", "danmaku", sample);
+          world.interact(ctx, mockCaller, "room:123456", "danmaku", sample);
         }).toThrow(BilibiliContentFilterError);
       }
 
@@ -716,7 +716,7 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
 
       for (const sample of hostSamples) {
         expect(() => {
-          world.interact(ctx, mockActor, "room:123456", "danmaku", sample);
+          world.interact(ctx, mockCaller, "room:123456", "danmaku", sample);
         }).toThrow(BilibiliContentFilterError);
       }
 
@@ -744,7 +744,7 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
 
       for (const sample of secretSamples) {
         expect(() => {
-          world.interact(ctx, mockActor, "room:123456", "danmaku", sample);
+          world.interact(ctx, mockCaller, "room:123456", "danmaku", sample);
         }).toThrow(BilibiliContentFilterError);
       }
 
@@ -771,7 +771,7 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
 
       for (const sample of markerSamples) {
         expect(() => {
-          world.interact(ctx, mockActor, "room:123456", "danmaku", sample);
+          world.interact(ctx, mockCaller, "room:123456", "danmaku", sample);
         }).toThrow(BilibiliContentFilterError);
       }
 
@@ -795,7 +795,7 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
 
       world.interact(
         ctx,
-        mockActor,
+        mockCaller,
         "room:123456",
         "danmaku",
         "Check /home/rei/file.txt at http://localhost:8080 with sk-12345678901234567890 [context_summary]",
@@ -828,12 +828,12 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
       const handle = world.start(ctx);
 
       // Local path is allowed because filterLocalPaths: false
-      world.interact(ctx, mockActor, "room:123456", "danmaku", "Path is /home/rei/test.txt");
+      world.interact(ctx, mockCaller, "room:123456", "danmaku", "Path is /home/rei/test.txt");
       expect(dispatched).toBe("Path is /home/rei/test.txt");
 
       // Secrets are still rejected
       expect(() => {
-        world.interact(ctx, mockActor, "room:123456", "danmaku", "Token sk-12345678901234567890");
+        world.interact(ctx, mockCaller, "room:123456", "danmaku", "Token sk-12345678901234567890");
       }).toThrow(BilibiliContentFilterError);
 
       handle.dispose();
@@ -856,7 +856,7 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
 
       world.interact(
         ctx,
-        mockActor,
+        mockCaller,
         "room:123456",
         "danmaku",
         "Host http://localhost:3000 at /tmp/test",
@@ -880,17 +880,17 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
 
       // Comment rejected for local path
       expect(() => {
-        world.interact(ctx, mockActor, "video:BV1xx411c7mD", "comment", "Look at /etc/passwd");
+        world.interact(ctx, mockCaller, "video:BV1xx411c7mD", "comment", "Look at /etc/passwd");
       }).toThrow(BilibiliContentFilterError);
 
       // DM rejected for secret token
       expect(() => {
-        world.interact(ctx, mockActor, "dm:1001", "dm", "Here is ghp_123456789012345678901234567890");
+        world.interact(ctx, mockCaller, "dm:1001", "dm", "Here is ghp_123456789012345678901234567890");
       }).toThrow(BilibiliContentFilterError);
 
       // Feed dynamic rejected for system marker
       expect(() => {
-        world.interact(ctx, mockActor, "dynamic", "post", "Test [turn_aborted] dynamic");
+        world.interact(ctx, mockCaller, "dynamic", "post", "Test [turn_aborted] dynamic");
       }).toThrow(BilibiliContentFilterError);
 
       handle.dispose();
@@ -912,7 +912,7 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
 
       const safeMessage =
         "【EverMemoryArchive】Ema 伴侣系统运行测试：记忆归档与动态感知连接正常 ✨ https://www.bilibili.com/video/BV1xx411c7mD";
-      world.interact(ctx, mockActor, "room:123456", "danmaku", safeMessage);
+      world.interact(ctx, mockCaller, "room:123456", "danmaku", safeMessage);
       expect(dispatched).toBe(safeMessage);
 
       handle.dispose();
@@ -927,11 +927,11 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
       });
 
       expect(() => {
-        world.interact(ctx, mockActor, "room:123456", "danmaku", "test");
+        world.interact(ctx, mockCaller, "room:123456", "danmaku", "test");
       }).toThrow("refusing to dispatch without an agent identity");
     });
 
-    it("refuses interact without verified EmaActor credentials (authenticated-actor-interaction)", () => {
+    it("refuses interact without caller credentials", () => {
       const world = new BilibiliWorld({
         rooms: ["123456"],
         env: mockEnv,
@@ -939,7 +939,7 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
 
       expect(() => {
         world.interact(ctx, null as any, "room:123456", "danmaku", "test");
-      }).toThrow("Invalid or unauthenticated EmaActor credentials");
+      }).toThrow("Missing or invalid caller credentials for this action");
     });
 
     it("safely handles rejected promise from async danmakuSender without unhandled rejection", async () => {
@@ -954,7 +954,7 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
 
       const handle = world.start(ctx);
 
-      const { completion } = world.interact(ctx, mockActor, "room:123456", "danmaku", "error test");
+      const { completion } = world.interact(ctx, mockCaller, "room:123456", "danmaku", "error test");
       await expect(completion).rejects.toThrow("Bilibili Danmaku gateway timeout");
       expect(world.listSocialItems("bilibili:live_room:123456")).toEqual([]);
       await expect(router.read("/world/bilibili/dispatches")).resolves.toMatchObject({ count: 0 });
@@ -980,7 +980,7 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
       const handle = world.start(ctx);
 
       // Method 1: interact with target "dynamic"
-      const first = world.interact(ctx, mockActor, "dynamic", "post", "Hello from Ema Dynamic");
+      const first = world.interact(ctx, mockCaller, "dynamic", "post", "Hello from Ema Dynamic");
       await expect(first.completion).resolves.toMatchObject({
         status: "published",
         dynamicId: "1268371909155749890",
@@ -1000,7 +1000,7 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
         passive: true,
         env: mockEnv,
       });
-      await world2.interact(ctx, mockActor, "feed", "post_dynamic", "Second dynamic test").completion;
+      await world2.interact(ctx, mockCaller, "feed", "post_dynamic", "Second dynamic test").completion;
       expect(mockDynamicSender).toHaveBeenCalledWith("Second dynamic test", expect.anything());
 
       handle.dispose();
@@ -1021,12 +1021,12 @@ describe("BilibiliWorld - RFC-0001 Architecture & Invariants", () => {
       world.start(ctx);
 
       // First post succeeds
-      const first = world.interact(ctx, mockActor, "dynamic", "post", "First dynamic");
+      const first = world.interact(ctx, mockCaller, "dynamic", "post", "First dynamic");
       expect(mockDynamicSender).toHaveBeenCalledTimes(1);
 
       // Immediate second post throws BilibiliRateLimitError
       expect(() => {
-        world.interact(ctx, mockActor, "dynamic", "post", "Immediate second dynamic");
+        world.interact(ctx, mockCaller, "dynamic", "post", "Immediate second dynamic");
       }).toThrow(BilibiliRateLimitError);
 
       await expect(first.completion).resolves.toMatchObject({ status: "accepted" });

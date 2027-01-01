@@ -3,7 +3,7 @@ import {
   Interface,
   EmaWorld,
   type EmaCtx,
-  type EmaActor,
+  type WorldCaller,
   type EmaInput,
   type Disposable,
   type EmaRouter,
@@ -32,7 +32,7 @@ describe("Ema Interfaces and Contracts", () => {
         };
       }
 
-      interact(_ctx: EmaCtx, _actor: EmaActor, id: string, ...args: unknown[]): Disposable {
+      interact(_ctx: EmaCtx, _caller: WorldCaller, id: string, ...args: unknown[]): Disposable {
         this.interacted = true;
         expect(id).toBe("channel:1234");
         expect(args[0]).toBe("reply");
@@ -58,14 +58,14 @@ describe("Ema Interfaces and Contracts", () => {
     handle.dispose();
     expect(world.started).toBe(false);
 
-    const actor: EmaActor = {
+    const caller: WorldCaller = {
       id: "actor-001",
       name: "Ema",
       session: "session-123",
       agentId: "emafanclub_ema_dev",
     };
 
-    world.interact(ctx, actor, "channel:1234", "reply", "hello");
+    world.interact(ctx, caller, "channel:1234", "reply", "hello");
     expect(world.interacted).toBe(true);
   });
 

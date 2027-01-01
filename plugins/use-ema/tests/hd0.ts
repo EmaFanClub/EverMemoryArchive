@@ -1,6 +1,6 @@
 import { HD0World } from "../../ema-world-room-hd0/runtime/world.mjs";
 import { chat } from "../../ema-world-room-hd0/src/room-turn.js";
-import { ActorActions } from "../src/services/actor-actions.js";
+import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
 import { residence } from "../../ema-world-room-hd0/resident/managed.mjs";
 import type { ActorHost } from "../src/services/actor-host.js";
 import type { OpenScene } from "../src/world-client.js";
@@ -18,9 +18,8 @@ export const openScene: OpenScene = async (home, saved, onFrame, offline) => {
 
 export const hd0 = { id:"hd0", code:{...residence,chat}, openScene };
 export function mountedHD0() {
-  const actions = new ActorActions();
-  actions.mounted = id => id === hd0.id;
-  return { residence:hd0, actions, port:()=>undefined, space:()=>undefined, status:()=>({state:"unmanaged" as const}) };
+  return { residence:hd0, mcp:new ActorMcp(), mounted:(id:string)=>id===hd0.id,
+    port:()=>undefined, space:()=>undefined, status:()=>({state:"unmanaged" as const}) };
 }
 export const { readEpisodes } = residence;
 export function withHD0(host: ActorHost) {

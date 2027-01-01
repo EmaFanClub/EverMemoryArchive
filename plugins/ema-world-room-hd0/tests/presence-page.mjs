@@ -5,12 +5,12 @@ export const visitorView = () => ({
 });
 
 // The page decides which offers may start. Tests supply only what was shown.
-export function pageFor(actor, { client, view = visitorView(), present = () => true } = {}) {
+export function pageFor(resident, { client, view = visitorView(), present = () => true } = {}) {
   const page = createRoomPage();
   const offers = [], receipts = [], replies = new Map();
   let next = 0, peer;
   const send = frame => peer.onEvent(frame);
-  const opened = actor.open({
+  const opened = resident.open({
     client, close: page.leave,
     send(frame) {
       if (frame.type === "used") replies.set(frame.id, frame);

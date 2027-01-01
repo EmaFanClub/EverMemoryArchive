@@ -2,13 +2,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
 import { addressedElsewhere } from "@prism-shadow/ema-cognition/speaker.js";
-import { join } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import type { Actors } from "./actor-host.js";
 import { boundActor } from "./actor-binding.js";
 import { contactFor, sharedAccess } from "./shared-turn.js";
-import { useMedium } from "./text-world.js";
 
 type LiveBody = {
   v:number; source:string; space:string; actor:string; at:number;
@@ -85,10 +84,25 @@ export async function prepareDevice(s:Device,passive:boolean,via:"phone"|"comput
     const choice=via??held??s.media[0];
     if(!choice||!s.media.includes(choice))throw Error("No available reply device");
     const session={via:choice,route:s.routeKey,since:s.since,token:randomBytes(32).toString("hex")};
-    const change=(phase:"opening"|"active"|"posted")=>
-      useMedium(s.port.directory,s.port.source,{...session,phase},
-        ()=>actors?.port(s.actor)===s.port ? s.port : undefined);
-    const {begin,delay,cancel}=await change("opening");
+    const {port}=s, directory=resolvePath(port.directory), source=port.source;
+    const owns=()=>actors?.port(s.actor)===port && port.directory===directory && port.source===source;
+    const change=async(phase:"opening"|"active"|"posted")=>{
+      if(!owns()||typeof port.world!=="function")throw Error("Device owner changed");
+      const ack=await port.world({op:"world.device",session:{...session,phase}});
+      const view=ack?.device as LiveBody["device"];
+      if(!owns()||ack?.ok!==true||view?.world!=="qqbot"||view.via!==choice||view.phase!==phase||
+         !Number.isSafeInteger(view.begin)||!Number.isSafeInteger(view.until)||view.until<=Date.now()||
+         typeof ack.delay!=="number"||!Number.isSafeInteger(ack.delay)||ack.delay<0||ack.delay>3000)
+        throw Error("Device unavailable");
+      return {begin:view.begin,delay:ack.delay};
+    };
+    const {begin,delay}=await change("opening");
+    // A lost ACK is never retried. Only the original owner can release this token.
+    const cancel=async()=>{
+      try {
+        if(owns())await port.world?.({op:"world.device",session:{...session,phase:"cancelled"}});
+      } catch { /* The bounded device lease expires on its own. */ }
+    };
     try {
       if(delay)await new Promise<void>(ok=>setTimeout(ok,delay+20));
       if(!check())throw Error("Device turn expired");

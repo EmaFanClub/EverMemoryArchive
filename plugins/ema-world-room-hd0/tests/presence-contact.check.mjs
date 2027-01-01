@@ -302,7 +302,7 @@ test("A failed response and the midnight reserve fence do not replace the ordina
     await r.tick(0);
     assert.equal(r.rows()[0].status,"failed");
     assert.equal(l.next,wake);
-    assert.equal(l.health().mode,"ready");
+    assert.equal(l.observer.health().mode,"ready");
     assert.equal(l.energy.meter(T).calls,1);
     assert.deepEqual(r.page.offers,[]);
   });

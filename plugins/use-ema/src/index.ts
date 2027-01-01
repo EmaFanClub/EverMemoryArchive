@@ -40,7 +40,7 @@ import { roomOrigin } from "./studio-chat.js";
 import { RoomProcess, pairedRoom } from "./children.js";
 import { ActorHost } from "./services/actor-host.js";
 import type { Memory } from "./services/session-memory.js";
-import { createActorMcp } from "./services/actor-mcp.js";
+import { readCalls } from "./services/penguin-tools.js";
 import { teacherCommand } from "./services/teacher-setup.js";
 import type { CliCommandCode } from "@prismshadow/penguin-core/cli";
 import { registerHubCognitiveRoutes } from "./routes/hub-cognitive-routes.js";
@@ -375,14 +375,14 @@ export class UseEmaPlugin {
         checkProactiveOutboundBrake: companion.checkProactiveOutboundBrake,
       };
       this.routes = createUseEmaRoutes(runtime);
-      this.mcp = createActorMcp(actors.actions, this.runningTools);
-      actors.actions.mcpUrl = () => {
+      this.mcp = actors.mcp.routes(readCalls(this.runningTools));
+      actors.mcpUrl = () => {
         const { host, port } = this.paths;
         // On loopback Penguin reserves 127.0.0.1 for previews, not App APIs.
         const loopback = host === "::1" || host === "::" ? "[::1]" : "localhost";
         return port ? `http://${loopback}:${port}/api/ema/mcp` : undefined;
       };
-      actors.actions.mounted = id => world.mounted.has(id);
+      actors.mounted = id => world.mounted.has(id);
       this.teacher = teacherCommand(runtime, actors, this.usage, id => companion.microDreamCoordinators.get(id)?.getStatus());
       effect(stop);
       actors.restore();

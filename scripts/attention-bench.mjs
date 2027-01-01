@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { cpus } from "node:os";
 import { pageFor, visitorView } from "../plugins/ema-world-room-hd0/tests/presence-page.mjs";
 import { Scene } from "../plugins/ema-world-room-hd0/runtime/scene.mjs";
-import { ActorRuntime } from "../plugins/ema-world-room-hd0/resident/service.mjs";
+import { ResidentRuntime } from "../plugins/ema-world-room-hd0/resident/service.mjs";
 import { DEFAULT_ACTOR_CONTEXT_BYTES, actorHistory } from "../packages/ema-memory/dist/cognition/dialogue.js";
 import { actorProjection, prepareMicroDream, recollect } from "../packages/ema-memory/dist/index.js";
 
@@ -38,7 +38,7 @@ async function accept({writes,concern,reading=false,timer=5,sharing=true,delay=0
   const world=await Scene.open("",T);
   world.habitat.at="desk";
   world.activity=reading?"reading":"resting";
-  const l=new ActorRuntime("",T,{clock:()=>time,idleUntil:at=>at+600,observe(view) {
+  const l=new ResidentRuntime("",T,{clock:()=>time,idleUntil:at=>at+600,observe(view) {
     time+=delay;
     if (withdraw) {
       page.view.sharing=false;

@@ -281,6 +281,16 @@ importers:
   packages/ema-action-motion: {}
 
   packages/ema-actor:
+    dependencies:
+      '@modelcontextprotocol/server':
+        specifier: 2.4.0
+        version: 2.4.0
+      hono:
+        specifier: ^4.13.16
+        version: 4.13.16
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@prism-shadow/ema-action':
         specifier: workspace:*
@@ -623,9 +633,6 @@ importers:
 
   plugins/use-ema:
     devDependencies:
-      '@modelcontextprotocol/server':
-        specifier: 2.4.0
-        version: 2.4.0
       '@prism-shadow/ema-action':
         specifier: workspace:*
         version: link:../../packages/ema-action
@@ -671,9 +678,6 @@ importers:
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
 
 packages:
 

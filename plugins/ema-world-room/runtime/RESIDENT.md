@@ -1,8 +1,8 @@
 # Resident room · visiting a running Actor
 
-[UseEma](../../use-ema/src/services/actor-host.ts) manages the Actor Session.
+[UseEma](../../use-ema/src/services/actor-host.ts) hosts the companion. [Actor](../../../packages/ema-actor/src/session.ts) owns the session.
 In [`@penguinharness/ema-world-room-hd0`](../../ema-world-room-hd0/README.md), the
-[resident](../../ema-world-room-hd0/resident/service.mjs) commits the archive.
+[resident](../../ema-world-room-hd0/resident/service.mjs) saves the scene with the observation clock.
 [HD0World](../../ema-world-room-hd0/runtime/world.mjs) advances the
 [home](../../ema-world-room-hd0/runtime/scene.mjs) and returns action results.
 Room shows the home and carries the choices of the visiting page. Opening a

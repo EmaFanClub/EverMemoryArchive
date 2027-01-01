@@ -5,6 +5,34 @@ import type { ActorSession, ActorStoreChat, ActorStoreMessage } from "@prism-sha
 import type { ActorStore, ActorWrite } from "@prism-shadow/ema-transcript/store.js";
 import { actionsFor, type ActionAccess } from "./actions.js";
 
+const turns = new Map<string, Promise<void>>();
+
+/** A waiting caller can leave, but never bypass its predecessor. A started turn
+ * owns its place until it settles, including any late acknowledgements. */
+export function inActorTurn<T>(key: string, fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const prev = turns.get(key) ?? Promise.resolve();
+  return new Promise<T>((resolve, reject) => {
+    const cancel = () => reject(signal?.reason);
+    if (signal?.aborted) return cancel();
+    signal?.addEventListener("abort", cancel, { once:true });
+    const tracked = prev.then(async () => {
+      signal?.removeEventListener("abort", cancel);
+      try {
+        signal?.throwIfAborted();
+        resolve(await fn());
+      }
+      catch (error) { reject(error); }
+      finally { if (turns.get(key) === tracked) turns.delete(key); }
+    });
+    turns.set(key, tracked);
+  });
+}
+
+// Follow the queue, never join it: new foreground work must not wait for a reader.
+export async function whenActorIdle(key: string) {
+  for (let tail = turns.get(key); tail; tail = turns.get(key)) await tail;
+}
+
 /** One model task per leased turn. Only its successful completion can leave a reusable handle. */
 export async function runActorSession<Result extends TaskResult>(
   start: ActorStoreChat, connection: ActorConnection<Result>, input: SessionInput,
@@ -57,7 +85,7 @@ async function interact<Result extends TaskResult>(
   reading: SessionMemory | Promise<SessionMemory>, signal: AbortSignal,
 ) {
   const { perception, actions: access, store, checkGrant } = connection;
-  const actions = access && actionsFor(access, !!input.privateTurn, input.targets, input.room);
+  const actions = access && actionsFor(access, start, store, input);
   let selected: SelectedMemory | undefined;
   let close: (() => Promise<void>) | undefined;
 
@@ -156,7 +184,7 @@ function advance(previous: ActorSession | undefined, before: number, presented: 
 
 type TaskResult = { sessionId: string };
 
-interface SessionInput {
+export interface SessionInput {
   prompt: string;
   header?: string;
   targets?: readonly PostTarget[];
@@ -198,7 +226,7 @@ export interface ActorConnection<Result extends TaskResult> {
   identity: string;
   grant?: string;
   /** The store fences the log generation and immutable prefix before applying either write. */
-  store: Pick<ActorStore, "append" | "update">;
+  store: Pick<ActorStore, "append" | "update" | "head">;
   checkGrant(): void;
   perception: {
     origin?: string;

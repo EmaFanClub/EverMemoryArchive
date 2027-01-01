@@ -12,13 +12,13 @@
 
 你开始互动的这一页（原页）在本机判断[距离和座位](../../plugins/ema-world-room/runtime/client/page.ts#L90)，不传坐标或镜头。共享[当前活动](../../plugins/ema-world-room/runtime/scene/visit-actions.mjs#L138)时，怜能知道你在近旁读书，看不到书页正文。她[自己读到哪一页](actor.md#任务与回复)由住处提供，不靠你共享。另获许可的[天气类别](../../plugins/ema-world-room/runtime/server/access.ts#L154)只在近旁共享时可见。
 
-**知道你在喝茶，不等于看见你喝了这一口。** 开了[同室共享](../../plugins/ema-world-room-hd0/src/hd0-actions.ts#L208)，怜隔着房间也可能知道你正在喝茶。喝掉多少由[住处](world.md#行动与回执)确认。只有你从动手到确认一直在近旁共享，怜才可能把[这次水量变化](../../plugins/ema-world-room-hd0/src/room-actor.ts#L173)和你联系起来。
+**知道你在喝茶，不等于看见你喝了这一口。** 开了[同室共享](../../plugins/ema-world-room-hd0/src/hd0-actions.ts#L208)，怜隔着房间也可能知道你正在喝茶。喝掉多少由[住处](world.md#行动与回执)确认。只有你从动手到确认一直在近旁共享，怜才可能把[这次水量变化](../../plugins/ema-world-room-hd0/src/room-visit.ts#L173)和你联系起来。
 
 只要能用茶具、杯里有茶，不开共享也能喝。怜单看杯里[少了茶](../../plugins/ema-world-room-hd0/runtime/dwelling.mjs#L62)，不知道是谁喝的。喝完关掉共享，会撤回还没交给她的见闻，重开也补不上。若她已经看见，你也一直愿意听，她仍可以开口。
 
 ## 交谈与原位动作
 
-只开「允许主动搭话」，怜可以先开口，却[得不到你的位置和活动说明](../../plugins/ema-world-room-hd0/src/room-actor.ts#L88)。开了「允许主动动作」，还要看她当下能做什么。她[手里拿着书](../../plugins/ema-world-room-hd0/src/hd0-actions.ts#L51)，可以点头，不能直接挥手。
+只开「允许主动搭话」，怜可以先开口，却[得不到你的位置和活动说明](../../plugins/ema-world-room-hd0/src/room-visit.ts#L88)。开了「允许主动动作」，还要看她当下能做什么。她[手里拿着书](../../plugins/ema-world-room-hd0/src/hd0-actions.ts#L51)，可以点头，不能直接挥手。
 
 **愿意聊天，不等于愿意被碰。** 没有接触许可，[房间服务会拦下拥抱](../../plugins/ema-world-room/runtime/server/access.ts#L97)。在私聊里提交「放开我」，[原页立即叫停](../../plugins/ema-world-room/runtime/client/boot.mjs#L633)并阻止再次接触，不等消息送达。附带现场说[「可以靠近了」](../../plugins/ema-world-room/runtime/scene/affection.mjs#L161)只解除暂停。
 
@@ -34,9 +34,9 @@
 
 ## 时效与断线
 
-原页在前台、连接正常，静坐再久也不会自动结束来访。你走远或怜离开原位，尚未交给她的[近旁见闻](../../plugins/ema-world-room-hd0/src/room-actor.ts#L56)就会撤回，即使你们仍在同室共享。
+原页在前台、连接正常，静坐再久也不会自动结束来访。你走远或怜离开原位，尚未交给她的[近旁见闻](../../plugins/ema-world-room-hd0/src/room-visit.ts#L56)就会撤回，即使你们仍在同室共享。
 
-**另一页不能替原页作证。** 只看实况不会接手。[新页开始互动](boot.md#打开与关闭房间)后，原页退回只看。失焦、切到后台或断线也结束互动。旧连接[未确认的回应](../../plugins/ema-world-room-hd0/src/room-actor.ts#L61)不算成功或失败，不转交、不重放。回到前台或重连先恢复只看。
+**另一页不能替原页作证。** 只看实况不会接手。[新页开始互动](boot.md#打开与关闭房间)后，原页退回只看。失焦、切到后台或断线也结束互动。旧连接[未确认的回应](../../plugins/ema-world-room-hd0/src/room-visit.ts#L61)不算成功或失败，不转交、不重放。回到前台或重连先恢复只看。
 
 断线不是告别。点「离开」仍能看房间。只有获准同室共享且当时正在共享，才记为[明确离开](../../plugins/ema-world-room-hd0/resident/service.mjs#L420)，再次来访或呼唤就清除这条记录。这会影响[主动联系群友](world.md#qq-来信与主动联系)的时机。
 
@@ -44,7 +44,7 @@
 
 倒茶、喝茶、再喝一口可以[一起看](../../packages/ema-cognition/src/world-attention.ts#L135)。喝空又泡满，前一杯喝过的事实还在，新茶却不是她刚递给你的那一杯。[注意力](attention.md#常规观察与短判断)安排何时想一想，添不添茶由怜决定。
 
-[明确发给她的话](world.md#事件与来信)直接作为来信交到前台。获准旁听的群聊只是背景；只有[通知](../../plugins/use-ema/src/services/inbox-receipts.ts#L46)时，她知道的是[消息条数](../../packages/ema-actor/src/observation.ts#L135)，不是正文。
+[明确发给她的话](world.md#事件与来信)直接作为来信交到前台。获准旁听的群聊只是背景；只有[通知](../../plugins/use-ema/src/services/inbox-receipts.ts#L46)时，她知道的是[消息条数](../../packages/ema-actor/src/observation.ts#L156)，不是正文。
 
 ## 现场与主动阅读
 

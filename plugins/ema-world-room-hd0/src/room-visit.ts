@@ -1,19 +1,19 @@
 import type { RoomPeer, RoomSession } from "@prism-shadow/ema-world/scene";
 import type { RoomCall, RoomPage, RoomPart, RoomPlace } from "./room.ts";
-import type { ActorFrame, ResidentFrame } from "./room-wire.ts";
+import type { ResidentInput, ResidentFrame } from "./room-wire.ts";
 
 type OnShown = (shown: boolean, outcomes?: boolean) => void;
-type Operation = Extract<ActorFrame, { type: "use" | "activate" | "seat" }>;
+type Operation = Extract<ResidentInput, { type: "use" | "activate" | "seat" }>;
 type Receipt<Fact> =
   | { ok: false; reason: string }
   | { ok: true; layout: number }
   | { ok: true; serial?: number; fact?: Fact };
-type Actor<Fact> = {
+type Resident<Fact> = {
   active(): boolean;
   at(): string;
   perform(request: ReturnType<typeof command>): Promise<Receipt<Fact>>;
   witness(fact?: Fact): void;
-  changed(frame?: ActorFrame): void;
+  changed(frame?: ResidentInput): void;
 };
 
 function command(frame: Operation) {
@@ -31,7 +31,7 @@ function position(place: RoomPlace, at: string): RoomPlace {
 
 // The resident owns one interactive page. Replacing that page also retires
 // its unanswered offers; no renderer can acknowledge another page's work.
-export function residentRoom<Fact extends object>(actor: Actor<Fact>) {
+export function residentRoom<Fact extends object>(resident: Resident<Fact>) {
   let owner: { port: RoomPeer; offered: number } | undefined;
   let pending = new Map<string, OnShown>();
   let page: RoomPage | undefined;
@@ -53,7 +53,7 @@ export function residentRoom<Fact extends object>(actor: Actor<Fact>) {
     nearby = shared && at?.kind !== "same" ? nearby ?? Symbol() : undefined;
     if (!page && !call) arrival = undefined;
     else if (arriving && page && !page.busy) arrival = { attempted: false };
-    if (before && !nearby) actor.witness();
+    if (before && !nearby) resident.witness();
   }
 
   function leave() {
@@ -68,13 +68,13 @@ export function residentRoom<Fact extends object>(actor: Actor<Fact>) {
     const { port } = owner;
     owner = undefined;
     leave();
-    actor.changed();
+    resident.changed();
     if (reason) port.close?.(reason);
   }
 
   function send(frame: ResidentFrame) {
     const target = owner;
-    if (target && (!actor.active() || target.port.send(frame) === false) && owner === target) close("disconnected");
+    if (target && (!resident.active() || target.port.send(frame) === false) && owner === target) close("disconnected");
   }
 
   function capture() {
@@ -135,7 +135,7 @@ export function residentRoom<Fact extends object>(actor: Actor<Fact>) {
   }
 
   function open(port: RoomPeer): RoomSession {
-    if (!actor.active()) throw Error("disconnected");
+    if (!resident.active()) throw Error("disconnected");
     close("replaced");
     const link = owner = { port, offered: 0 };
 
@@ -144,20 +144,20 @@ export function residentRoom<Fact extends object>(actor: Actor<Fact>) {
       try { close(); } finally { port.close(); }
     }
 
-    async function dispatch(frame: ActorFrame) {
-      if (!actor.active()) return close("disconnected");
+    async function dispatch(frame: ResidentInput) {
+      if (!resident.active()) return close("disconnected");
       switch (frame.type) {
         case "result": {
           const done = pending.get(frame.id);
           pending.delete(frame.id);
           return done?.(frame.shown, frame.outcomes);
         }
-        case "record": return actor.changed(frame);
-        case "leave": leave(); return actor.changed(frame);
-        case "call": call = frame; return actor.changed(frame);
+        case "record": return resident.changed(frame);
+        case "leave": leave(); return resident.changed(frame);
+        case "call": call = frame; return resident.changed(frame);
         case "view":
-          update(frame, position(frame.place, actor.at()));
-          return actor.changed(page ? frame : undefined);
+          update(frame, position(frame.place, resident.at()));
+          return resident.changed(page ? frame : undefined);
         case "weather":
           if (nearby && page?.revision === frame.revision) page = { ...page, weather: frame.weather };
           return;
@@ -165,21 +165,21 @@ export function residentRoom<Fact extends object>(actor: Actor<Fact>) {
         case "activate":
         case "use": {
           const before = nearby, visit = pending;
-          const result = await actor.perform(command(frame));
+          const result = await resident.perform(command(frame));
           if (pending !== visit) return;
           const { id } = frame;
           if (!result.ok) return send({ type: "used", id, ok: false, reason: result.reason });
           if ("layout" in result) return send({ type: "used", id, ok: true, layout: result.layout });
           const fact = before && before === nearby && result.fact;
-          if (fact) actor.witness(fact);
+          if (fact) resident.witness(fact);
           send({ type: "used", id, ok: true, ...("serial" in result && { serial: result.serial }) });
-          if (fact) actor.changed();
+          if (fact) resident.changed();
           return;
         }
       }
     }
     return {
-      onEvent(frame: ActorFrame) {
+      onEvent(frame: ResidentInput) {
         if (owner !== link) return;
         if (!frame || typeof frame !== "object" || Array.isArray(frame) || typeof frame.type !== "string" ||
             Object.hasOwn(frame, "op") || Object.hasOwn(frame, "client")) return failed();
