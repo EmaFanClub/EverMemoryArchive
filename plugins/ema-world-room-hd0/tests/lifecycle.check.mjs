@@ -274,7 +274,7 @@ test("a refused reservation is a deferral, not a successful decision or a model 
   const publicView=ordinary();
   assert(!publicView.timing && !publicView.home && !publicView.habitat && !publicView.activity);
   for(const [mode,fault] of [["deferred","auth"],["blocked","timeout"]]){
-    t.mock.method(life,"health",()=>({mode,fault}));
+    t.mock.method(life.observer,"health",()=>({mode,fault}));
     life.emit(now);
     const denied=latest();
     assert.equal(denied.status,mode);
