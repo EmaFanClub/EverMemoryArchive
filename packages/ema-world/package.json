@@ -9,6 +9,7 @@
     "./action-plan.js": "./dist/action-plan.js",
     "./channel.js": "./dist/channel.js",
     "./contact.js": "./dist/contact.js",
+    "./fork-ipc.js": "./dist/fork-ipc.js",
     "./interfaces.js": "./dist/interfaces.js",
     "./net-guard.js": "./dist/net-guard.js",
     "./public-url.js": "./dist/public-url.js",

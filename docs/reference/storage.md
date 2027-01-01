@@ -98,7 +98,7 @@
 | `owner.json`、`spaces/<摘要>/grant.json` | 分别保存实例与启用状态、角色路径与现场来源。首次托管时[一同发布](../../packages/ema/src/actors/actor-host.ts#L367)，此后启停只更新 `owner.json` | 路径、项目或实例不匹配时不接入 |
 | `state/writer.sqlite` | 没有住处时，[`ObservationClock.persist`](../../packages/ema-penguin/src/observation.ts) 只提交角色进度和时钟，不覆盖原来的物理状态。接入 HD0 时，[`ResidentRuntime.persist`](../../plugins/ema-world-room-hd0/resident/service.mjs) 在同一事务中保存现场与书签 | HD0 恢复[一天内最近四条已展示的台词和上次床边动作](../../plugins/ema-world-room-hd0/resident/service.mjs#L100)，不补演未确认的回应。有轨迹却缺检查点时[拒绝启动](../../plugins/ema-world-room-hd0/resident/service.mjs#L40) |
 | `state/trajectory.sqlite` | [`Journal`](../../plugins/ema-world-room-hd0/resident/journal.mjs) 在 `rounds` 里按步记行动，`execution` 只存本步回执；Room 的 `plan_receipts` [按回执编号去重](../../plugins/ema-world-room-hd0/resident/journal.mjs#L363) | 同一秒发生的两次动作分开记，收到同一编号只记一次。[没有编号的旧记录](migration.md#旧会话与回执)保留原规则。打开及运行中按 30 天清理 |
-| `outside-grant.json`、`spaces/<摘要>/shared-access.json` | 前者只在[接管旧实例](../../plugins/use-ema/scripts/adopt-resident.mjs#L97)时可带入已有外部联系授权；后者由宿主的 [`sharedAccess`](../../packages/ema/src/actors/shared-turn.ts) 读取 | 运行时不因收到来信就签发授权 |
+| `outside-grant.json`、`spaces/<摘要>/shared-access.json` | 前者是现有的 [QQ 主动联系授权](../../packages/ema/src/actors/actor-host.ts#L441)，只对[对应实例](../../packages/ema/src/actors/actor-host.ts#L453)有效；后者由 [`sharedAccess`](../../packages/ema/src/actors/shared-turn.ts) 读取 | 收到来信不签发授权，修改配置不能把 QQ 授权转给其他世界 |
 | `spaces/<摘要>/shared-moments.json` | 角色[记下邀请、时段或回应](world.md#qq-来信与主动联系)后[加锁、复验授权再替换](../../packages/ema/src/actors/shared-turn.ts#L50)，最多 12 组，每组至多 6 次状态 | [`sharedRecall`](../../packages/ema/src/actors/shared-turn.ts) 只看最近 7 天有更新的记录，一次最多取 3 组 |
 | 同一空间的 `inbox.sqlite` | [主动修改接收方式](../../packages/ema-cognition/src/inbox-store.ts#L108)才写设置。此前兼读[旧 `inbox-mode.json`](../../packages/ema-cognition/src/inbox-store.ts#L62)。[收件回执](../../packages/ema-cognition/src/inbox-store.ts#L117)只记阶段、时间和尝试次数等，不存正文 | 设置不授予发言权，收件也不证明送达。写入时清理入队已逾 30 天的回执 |
 
@@ -158,7 +158,7 @@
 ## 旧档和开发输出
 
 - 旧 `dream-telemetry.jsonl` 不再写入。查看预算不从该文件补记历史消耗。
-- [`ActorHost.paths`](../../packages/ema/src/actors/actor-host.ts) 仅在新运行目录不存在、旧 `life/<角色 ID>/owner.json` 存在时沿用旧目录。显式接管时按 HD0 的[安装绑定](../../plugins/ema-world-room-hd0/resident/identity.ts)核对旧实例，[保留原路径](../../packages/ema/src/actors/actor-host.ts#L251)：`~/.local/share/<原实例>/state/` 与 `~/.local/share/ema/actor-spaces/`，不复制成第二份现场。
+- [`ActorHost.paths`](../../packages/ema/src/actors/actor-host.ts) 仅在新运行目录不存在、旧 `life/<角色 ID>/owner.json` 存在时沿用旧目录。对已登记且[指定原住处的实例](../../packages/ema/src/actors/actor-host.ts#L270)，宿主核对[路径和授权](../../packages/ema/src/actors/actor-host.ts#L281)，沿用 `~/.local/share/<原实例>/state/` 与 `~/.local/share/ema/actor-spaces/`。
 - 旧实例的[安装书目](../../plugins/ema-world-room-hd0/runtime/reading-habitat.mjs#L83)和 [`state/shelf/` 中的原书与版本信息](../../plugins/ema-world-room-hd0/runtime/reading-library.mjs#L27)是阅读所需原件，不能从书签还原。
 - 旧独立实例的 [Room 取景](../../plugins/ema-world-room-hd0/src/private-lens.ts#L38) 由 HD0 [读写已有的 `energy.sqlite`](../../plugins/ema-world-room-hd0/resident/energy.ts#L30)，缺库不新建，也不改用角色账本。用量超过预估时仍由 [`Energy.settle`](../../plugins/ema-world-room-hd0/resident/energy.ts) 按实结算；用量不明时保留预留额。余额不足会拒绝下次取景，撤回授权后不返回观察结果。
 - Room 开发示例手动保存视角时写工作目录下的 `.ema/room/local-spot.json`，不参与正式现场恢复。

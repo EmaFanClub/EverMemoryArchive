@@ -7,7 +7,7 @@ import type { RoomSession } from "@prism-shadow/ema-world/scene";
 import type { Inbox } from "../inbox/inbox.js";
 import { ownChild, type BoundRoom } from "./children.js";
 import { worldFetch } from "./world-http.js";
-import { connect, type Call, type Handlers } from "./fork-ipc.js";
+import { connect, type Call, type Handlers } from "@prism-shadow/ema-world/fork-ipc.js";
 import type { HostCalls, InstalledWorld, WorldBoot, WorldCalls, WorldOwner } from "./world-ipc.js";
 import type { LocalWorld } from "./contract.js";
 

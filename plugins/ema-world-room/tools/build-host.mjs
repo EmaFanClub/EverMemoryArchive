@@ -53,7 +53,7 @@ export async function buildHost(target) {
       include("node_modules/modern-tar/" + chunk, join(tar, chunk));
       continue;
     }
-    if (name==="plugins/use-ema/src/fork-ipc.ts" || name===room+"rig/style.json" || name===room+"client/tuning.json") { include(name); continue; }
+    if (name===room+"rig/style.json" || name===room+"client/tuning.json") { include(name); continue; }
     if (!/^plugins\/(?:ema-world-room\/runtime|ema-world-room-hd0\/src)\/[\w/.-]+\.(?:m?js|ts|css)$/.test(name))
       throw Error("Unapproved host input: " + name);
     include(name);

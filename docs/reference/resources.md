@@ -40,7 +40,7 @@
 
 - **暂停角色。** [`ActorHost.setEnabled`](../../packages/ema/src/actors/actor-host.ts) 先保存停用状态，再按该角色的启停顺序执行关闭。宿主中断观察，[`ObservationClock.close`](../../packages/ema-penguin/src/observation.ts) 停表并等待在途操作。绑定已失效或常规观察仍在决策时，不用关闭时的状态覆盖已保存的进度。
 - **单个场景失效。** [HD0 的计时回调](../../plugins/ema-world-room-hd0/runtime/world.mjs#L76) 在推进或发布失败时移除该场景，发送空帧通知宿主停止对应角色。其他场景可以继续运行。若此时手动恢复该角色，宿主会[等旧场景释放写锁](../../packages/ema/src/actors/actor-host.ts#L421)，再核对角色实例、授权和启用状态。等待期间已暂停或重建的角色不会被这次请求启动。
-- **World 断线。** [IPC 通道](../../packages/ema/src/world/fork-ipc.ts#L36)拒绝未完成的调用，不重放。应用[清空挂载清单](../../packages/ema/src/world/world-client.ts#L103)，通知关联场景离线，释放上下文和待确认动作。断线触发[整个应用收尾](../../packages/ema/src/main.ts#L102)，不会自动重启 World。未能转交的适配器请求返回 `503`。
+- **World 断线。** [IPC 通道](../../packages/ema-world/src/fork-ipc.ts#L36)拒绝未完成的调用，不重放。应用[清空挂载清单](../../packages/ema/src/world/world-client.ts#L103)，通知关联场景离线，释放上下文和待确认动作。断线触发[整个应用收尾](../../packages/ema/src/main.ts#L102)，不会自动重启 World。未能转交的适配器请求返回 `503`。
 - **Room 断线。** 应用只[释放这一端的互动和实况订阅](../../packages/ema/src/world/world-client.ts#L258)。World 和角色继续运行；下次配对打开时可[重新启动 Room](../../packages/ema/src/world/children.ts#L102)。
 
 重新打开存档时，宿主从[同一份检查点](../../packages/ema-penguin/src/observation.ts#L96)恢复角色，只接续当前住处的物理状态。中断只能停止本地等待，不能撤回已经发出的消息。见[设备投递的恢复边界](storage.md#世界与适配器)和[动作回执](boot.md#现场变化与动作回执)。

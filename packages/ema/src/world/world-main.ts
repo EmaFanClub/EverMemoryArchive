@@ -13,7 +13,7 @@ import type { ContextSource, EmaInput, EmaWorld } from "@prism-shadow/ema-world/
 import type { EmaBudgetLedger } from "@prism-shadow/ema-budget";
 import type { SharedWorldHub } from "@prism-shadow/ema-world";
 import type { EmaWorldFactory } from "./contract.js";
-import { connect, type Handlers, type Upgrade } from "./fork-ipc.js";
+import { connect, type Handlers, type Upgrade } from "@prism-shadow/ema-world/fork-ipc.js";
 import type { HostCalls, WorldBoot, WorldCalls } from "./world-ipc.js";
 import { worldRequests } from "./world-http.js";
 import { registerHubStickerAndSurfRoutes } from "./hub-sticker-surf-routes.js";

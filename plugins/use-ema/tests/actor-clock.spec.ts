@@ -7,11 +7,12 @@ import { openTextWorld } from "@prism-shadow/EverMemoryArchive/actors/text-world
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { managedAt } from "./actor-tools.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { hash } from "node:crypto";
 import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
-import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
+import { acquireRuntimeLease, readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { startActor, type ActorPort } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
 import { actorFrame } from "@prism-shadow/ema-memory";
 import { actorCurrent, ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
@@ -111,6 +112,36 @@ it("resuming a finished lease yields one receipt and no extra decision before th
   expect(decision).toHaveBeenCalledTimes(2);
   await stop!();
   expect(readRuntimeCheckpoint(home)).toMatchObject({dwelling:{current:null}});
+});
+
+it("keeps one actor clock and the original notebook across a change of residence",()=>{
+  function sql(command: string) {
+    const db = new DatabaseSync(join(home, "writer.sqlite"));
+    try { db.exec(command); } finally { db.close(); }
+  }
+  const scene={habitat:{at:"desk"},bookmarks:{novel:{at:32}}};
+  const visit=(name:string|null,run:(writer:ReturnType<typeof acquireRuntimeLease>)=>void)=>{
+    const writer=acquireRuntimeLease(home, undefined, name);
+    try { run(writer); } finally { writer.close(); }
+  };
+  visit("hd0",w=>w.commit(scene,{next:1,memo:"old note"}));
+  sql("CREATE TRIGGER no_world BEFORE UPDATE OF world ON checkpoint BEGIN SELECT RAISE(ABORT,'world touched'); END;");
+  visit(null,w=>{
+    expect(w.read()).toEqual({next:1,pending:false,errors:0});
+    w.commit(undefined,{next:2,pending:true,memory:"rain"});
+  });
+  sql("DROP TRIGGER no_world");
+  visit("garden",w=>{
+    expect(w.world).toBeUndefined();
+    expect(w.read()).toEqual({next:2,pending:true,errors:0,memory:"rain"});
+    w.commit({pot:{water:4}},{next:3,memory:"sun"},{memo:"garden note"});
+  });
+  visit("hd0",w=>{
+    expect(w.world).toEqual(scene);
+    expect(w.read()).toMatchObject({next:3,memory:"sun",memo:"old note"});
+    w.commit({...scene,habitat:{at:"shelf"}},{next:4},{});
+  });
+  expect(readRuntimeCheckpoint(home, undefined, "garden")).toMatchObject({next:4,pot:{water:4},memo:"garden note"});
 });
 
 it("does not reuse a receipt id from a previously managed writer or reset a missing checkpoint", async () => {

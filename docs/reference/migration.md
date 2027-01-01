@@ -48,25 +48,16 @@
 
 ## 从独立运行时迁移
 
-Penguin 宿主内的 [`ActorHost`](../../packages/ema/src/actors/actor-host.ts) 接管角色启停，不再加载 Life。[查看自主活动](../../packages/ema/src/management/provision.ts#L62)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/ema/src/actors/actor-host.ts#L342)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
+Penguin 宿主内的 [`ActorHost`](../../packages/ema/src/actors/actor-host.ts) 负责角色启停。[查看自主活动](../../packages/ema/src/management/provision.ts#L62)或用 `penguin ema setup actor <id>` 查询，都不会改动旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/ema/src/actors/actor-host.ts#L342)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
 
 - **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ResidentRuntime.restore`](../../plugins/ema-world-room-hd0/resident/service.mjs) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
 - **自主活动。** 宿主只让[已登记且启用的角色](../../packages/ema/src/actors/actor-host.ts#L423)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../plugins/ema-world-room-hd0/tests/lifecycle.check.mjs#L57)，余额不足仍要等到续额；不重放上一次请求。
 
-**已在 Penguin 登记的伙伴不要再次登记。** 更新原机程序前停止旧写入者，保留[原角色目录、实例、`owner.json` 和授权](../../packages/ema/src/actors/actor-host.ts#L262)，连同书库和整个 `state/` 原地接续。已暂停的伙伴仍暂停。
+**已登记的伙伴在原机升级。** 先停止旧写入者，保留[原角色目录、实例、`owner.json` 和授权](../../packages/ema/src/actors/actor-host.ts#L262)，连同书库和整个 `state/` 原地接续。已暂停的伙伴仍暂停。
 
 旧版 `writer.sqlite` 可能只作写锁，未建表时从 `resume.json` 恢复。[首次提交](../../packages/ema-penguin/src/runtime-lease.ts#L187)后，世界和角色进度以库中的 `checkpoint` 为准。保留数据库及事务日志，不要用旧 JSON 回退或直接降级。[已建表却缺少记录](../../packages/ema-penguin/src/runtime-lease.ts#L70)或库损坏时停写核查。
 
-### 登记已有的独立常驻角色
-
-只有旧主机上已经存在角色、会话、书架和授权，且未在 Penguin 登记时，才使用[原地登记工具](../../plugins/use-ema/scripts/adopt-resident.mjs)。它不创建角色，也不搬迁存档。Linux 上由同一个系统用户运行，宿主和 World 须保留原来的主目录。
-
-1. 在源码根目录用 Node 24 构建住处依赖（`pnpm --filter "@penguinharness/ema-world-room-hd0^..." run build`），运行 `node plugins/use-ema/scripts/adopt-resident.mjs check <服务名> <角色ID>`。服务名不带 `.service`。检查只读；正在读网络章节时，显式附加 `--check-current-chapter` 才会按原阅读规则重开原章，核对版本和光标。
-2. 确认没有在途投递或来信、角色模型和计价可用，停止旧服务。将同一命令的 `check` 换成 `adopt`。登记工具取得原存档的独占写锁，在原角色目录登记实例，写入指向原服务目录的 `owner.json`，将已有外联授权绑定到该实例，给检查点补上原授权的来源标识。登记完成后角色仍暂停。
-3. 以 `verify` 核对实例、存档和授权。加载配套插件，确认角色处于暂停状态，再从 Studio 的「查看 → 自主活动」点「启动」，或用 `penguin ema setup actor <角色ID> --resume --confirm`。保留 `current/life` 下的身份与书库清单和原 `state` 目录，不能让新旧进程同时运行。
-4. 核实新宿主持有原写锁，Room 能显示实况，再核对书的版本、页、行和行内进度。仅在旧检查点没有书签时，才[读入旧 `reader/marks.json`](../../plugins/ema-world-room-hd0/runtime/scene.mjs#L80)。[原章不可用或已换版](../../plugins/ema-world-room-hd0/runtime/scene.mjs#L91)时保留原位，不能据此认定已经续读。确认原章已打开后再取消旧服务的自动启动。
-
-无法核对原书、路径或授权时不切换。新宿主已经写入进度后，不要直接重启旧服务。
+**旧书签。** 只有旧检查点没有书签时，才[读入旧 `reader/marks.json`](../../plugins/ema-world-room-hd0/runtime/scene.mjs#L80)。[原章不可用或已换版](../../plugins/ema-world-room-hd0/runtime/scene.mjs#L91)时保留原位，不代表已续读。
 
 ## 从回复标签迁移
 
@@ -92,7 +83,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/ema/src/actors/actor-host.ts) 
 
 **Room 相伴回执。** 只读旧轨迹不改库。角色首次[以写入者身份打开](../../plugins/ema-world-room-hd0/resident/journal.mjs#L296)时，在同一事务里迁移 `plan_receipts`。旧回执仍按时间、动作和结果去重，不补发新编号。旧版能读但不能继续写这张表；降级须恢复升级前的存档。
 
-**旧 Life 活动。** 接管时先读旧检查点里的 `receipts`。缺少这一项，或上次迁入只留有旧编号标记，才查 `continuous-life.json` 或 `episodes.json`。近 72 小时内、[与原绑定一致](../../plugins/ema-world-room-hd0/resident/managed.mjs#L23)的 `life:*` 回执按原编号[一次性导入轨迹库](../../plugins/ema-world-room-hd0/resident/journal.mjs#L324)。旧文件原样保留，不作日常读取或恢复的依据。
+**旧 Life 活动。** 恢复旧现场时先读旧检查点里的 `receipts`。缺少这一项，或上次迁入只留有旧编号标记，才查 `continuous-life.json` 或 `episodes.json`。近 72 小时内、[与原绑定一致](../../plugins/ema-world-room-hd0/resident/managed.mjs#L23)的 `life:*` 回执按原编号[一次性导入轨迹库](../../plugins/ema-world-room-hd0/resident/journal.mjs#L324)。旧文件原样保留，不作日常读取或恢复的依据。
 
 **记忆冷档。** 首次[提交认知状态](../../packages/ema-memory/src/archive/store.ts#L64)前，仍可读取[旧 `cognitive-state.json`](../../packages/ema-memory/src/archive/verbatim.ts#L19)。接管后，原文、索引和进度只在 `cold-archive.sqlite` 更新。[新库不完整](../../packages/ema-memory/src/archive/verbatim.ts#L61)时先停写核对。不要移走整库：只剩旧文件时，无法区分首次升级和新库丢失。
 
