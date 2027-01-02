@@ -1,10 +1,12 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { Hono } from 'hono'
+import { streamSSE } from 'hono/streaming'
 import {
   Bind, Component, Interface, Use, type ClassCtx, type Plugin,
 } from '@prismshadow/penguin-core/plugin'
 import { Runtime, type Event } from './runtime.ts'
+import type { Percept } from './perception.ts'
 import { EmaSessions, EmaSessionAccess } from './session.ts'
 
 @Interface()
@@ -79,10 +81,10 @@ export class Ema {
     return local.world(id, input)
   }
 
-  async notice(projectId: string, id: string, input: Event) {
+  async observe(projectId: string, id: string, input: Percept) {
     const local = this.#active.get(projectId)
     if (!local) throw new Error('No local partners')
-    return local.notice(id, input)
+    return local.observe(id, input)
   }
 
   async #mount(projectId: string, userId: string) {
@@ -126,11 +128,50 @@ export class Ema {
       c.set('local', this.#active.get(input.projectId) ?? await this.#mount(input.projectId, userId))
       await next()
     })
-    app.get('/personas', c => c.json({ personas: c.var.local?.list() ?? [] }))
-    app.on(['GET', 'POST'], ['/persona/chat', '/persona/pause'], async c => {
-      const { local, input: { id, message, turnId, paused } } = c.var
+    app.get('/personas', c => {
+      const { local } = c.var
+      const personas = local?.list().map(p => ({ ...p, awareness: local.health(p.id) })) ?? []
+      return c.json({ personas })
+    })
+    const paths = ['/persona/chat', '/persona/pause', '/persona/gesture', '/persona/status', '/persona/events']
+    app.on(['GET', 'POST'], paths, async c => {
+      const { local, input: { id, message, turnId, paused, gesture, value } } = c.var
       if (!valid(id)) return c.json({ error: 'invalid_request' }, 400)
-      if (!local?.list().some(persona => persona.id === id)) return c.json({ error: 'not_found' }, 404)
+      const persona = local?.list().find(p => p.id === id)
+      if (!local || !persona) return c.json({ error: 'not_found' }, 404)
+      if (c.req.path.endsWith('/events')) {
+        if (c.req.method !== 'GET') return c.json({ error: 'method_not_allowed' }, 405)
+        return streamSSE(c, async stream => {
+          const { signal } = c.req.raw
+          if (signal.aborted) return
+          let finish!: () => void
+          const closed = new Promise<void>(resolve => { finish = resolve })
+          const stop = local.watch(id, seq => {
+            if (seq === null) finish()
+            else void stream.writeSSE({ data: String(seq) })
+          })
+          stream.onAbort(finish)
+          signal.addEventListener('abort', finish, { once: true })
+          await closed
+          signal.removeEventListener('abort', finish)
+          stop()
+        })
+      }
+      if (c.req.path.endsWith('/status')) {
+        if (c.req.method !== 'POST') return c.json({ error: 'method_not_allowed' }, 405)
+        if (!valid(turnId) || !valid(value, 120)) return c.json({ error: 'invalid_request' }, 400)
+        if (persona.paused) return c.json({ error: 'paused' }, 409)
+        await local.observe(id, { id: turnId, origin: 'studio', subject: '近况', value })
+        return c.json({ success: true })
+      }
+      if (c.req.path.endsWith('/gesture')) {
+        if (c.req.method !== 'POST') return c.json({ error: 'method_not_allowed' }, 405)
+        if (gesture !== 'wave' || !valid(turnId)) return c.json({ error: 'invalid_request' }, 400)
+        if (persona.paused) return c.json({ error: 'paused' }, 409)
+        // A direct gesture, not a chat line. A reply, if any, arrives through the usual stream.
+        await local.world(id, { id: turnId, origin: 'studio', text: '动作：对方向我挥手。' })
+        return c.json({ success: true })
+      }
       if (c.req.path.endsWith('/pause')) {
         if (c.req.method !== 'POST') return c.json({ error: 'method_not_allowed' }, 405)
         if (typeof paused !== 'boolean') return c.json({ error: 'invalid_request' }, 400)

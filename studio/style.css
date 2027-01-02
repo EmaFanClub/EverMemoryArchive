@@ -203,6 +203,13 @@ form:not([hidden]) {
   padding: 12px;
 }
 form:focus-within { border-color: var(--accent); }
+#share-form:not([hidden]) { flex-wrap: wrap; }
+#share-form label {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 13px;
+  text-wrap: balance;
+}
 textarea {
   min-width: 0;
   flex: 1;
@@ -214,12 +221,18 @@ textarea {
   max-height: 25dvh;
 }
 textarea::placeholder { color: var(--muted); }
-#send {
+form button[type=button] {
+  color: var(--accent);
+  padding: 9px;
+}
+form button[type=button]:enabled:hover { background: var(--tint); }
+form button[type=button]:disabled { color: var(--muted); }
+form button[type=submit] {
   color: var(--on-accent);
   background: var(--accent);
   padding: 9px 18px;
 }
-#send:disabled {
+form button[type=submit]:disabled {
   background: var(--soft);
   color: var(--muted);
 }
@@ -250,4 +263,9 @@ textarea::placeholder { color: var(--muted); }
   ol, section { padding: 12px; }
   section { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   textarea { font-size: 16px; }
+}
+@media (max-width: 480px) {
+  form:not([hidden]) { flex-wrap: wrap; gap: 6px; }
+  textarea { flex-basis: 100%; }
+  form button[type=submit] { margin-inline-start: auto; }
 }

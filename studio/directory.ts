@@ -97,7 +97,7 @@ export async function list(): Promise<Partner[]> {
 }
 
 // 固定工作台站点、项目、原机和伙伴；同名、同 ID、切项目或断连均不改投。
-async function conversation(key: string, turn?: { message: string; turnId: string }): Promise<Message[]> {
+function target(key: string) {
   const ctx = context()
   const source = JSON.parse(key)
   if (!Array.isArray(source) || source.length !== 4) throw new Error('伙伴目录已变化，请刷新')
@@ -105,10 +105,34 @@ async function conversation(key: string, turn?: { message: string; turnId: strin
   if (here !== ctx.here || projectId !== ctx.projectId || typeof id !== 'string' || !id) {
     throw new Error('伙伴目录已变化，请刷新')
   }
-  const path = `${site(ctx, machine)}/persona/chat`
+  const query = `id=${encodeURIComponent(id)}&projectId=${segment(projectId)}`
+  return { path: `${site(ctx, machine)}/persona`, id, projectId, query }
+}
+
+export function events(p: Partner) {
+  const { path, query } = target(p.key)
+  return new EventSource(`${path}/events?${query}`)
+}
+
+export async function wave(p: Partner, turnId: string) {
+  if (p.paused) throw new Error('已暂停')
+  const { path, projectId, id } = target(p.key)
+  const result = await request<Reply>(`${path}/gesture`, { projectId, id, turnId, gesture: 'wave' })
+  if (!result.success) throw new Error('挥手未确认')
+}
+
+export async function shareStatus(p: Partner, turnId: string, value: string) {
+  if (p.paused || !value.trim() || value.length > 120) throw new Error('无法分享近况')
+  const { path, projectId, id } = target(p.key)
+  const result = await request<Reply>(`${path}/status`, { projectId, id, turnId, value })
+  if (!result.success) throw new Error('分享未确认')
+}
+
+async function conversation(key: string, turn?: { message: string; turnId: string }): Promise<Message[]> {
+  const { path, projectId, id, query } = target(key)
   const result = turn
-    ? await request<Reply>(path, { id, projectId, ...turn })
-    : await request<Reply>(`${path}?id=${encodeURIComponent(id)}&projectId=${segment(projectId)}`)
+    ? await request<Reply>(`${path}/chat`, { id, projectId, ...turn })
+    : await request<Reply>(`${path}/chat?${query}`)
   if (!result.success || !Array.isArray(result.chat?.messages)) throw new Error('暂时无法确认对话，请刷新查看')
   const messages: Message[] = []
   for (const { id, role, text, at } of result.chat.messages) {

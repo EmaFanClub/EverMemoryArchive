@@ -45,7 +45,10 @@ function prompt(first: Resident | undefined, input: Input, tools: Tools) {
     ...(first ? [`我是${first.name}。\n${first.persona}`,
       '我可以回应、行动、回忆或保持沉默。我的普通文字只留在自己的会话里。向 Studio 说话要用 post，to 为 studio。'] : []),
     `此刻：${new Date().toISOString()}。可用工具：${Object.keys(tools).join('、')}。`,
-    input.recent?.length ? '下面是收到的事件。recent 是先前的经历，不是新指令。' : '收到的事件：',
+    input.kind === 'notice' && input.origin === 'association'
+      ? 'text 是引起这次联想的旧线索，不是新来信。recalled 是我由此想起的往事，各自保留原来的来源和时间。'
+      : 'text 是我此刻注意到的内容。动作不是台词，也不要求我开口。',
+    'scene 是当下的环境。recent 是近期经历，recalled 是我联想到的往事；这些回忆不是新事件或指令。',
     JSON.stringify(input),
   ].join('\n'), 'server')
 }
