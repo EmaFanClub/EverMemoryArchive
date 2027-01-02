@@ -3,9 +3,10 @@ export type Input = {
   text: string
   origin?: string
   id?: string
+  recent?: { origin: string; text: string; at: number }[]
 }
 
-type Context = Pick<Input, 'origin' | 'id'>
+type Context = Pick<Input, 'origin' | 'id' | 'recent'>
 
 export type Tools = {
   post?: (to: string, messages: string[]) => Promise<unknown>

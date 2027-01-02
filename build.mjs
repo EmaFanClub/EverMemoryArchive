@@ -10,9 +10,9 @@ run('node_modules/typescript/bin/tsc', '--noEmit')
 run('node_modules/@prismshadow/penguin-core/bin/gen-ifaces.mjs',
   '--project', 'tsconfig.json', '--sources', 'src', '--out', 'ifaces.json')
 
-await build({
-  entryPoints: ['src/main.ts'],
-  outfile: 'dist/main.js',
+for (const [source, file] of [['main', 'main.js'], ['ema-mcp', 'ema-mcp.mjs']]) await build({
+  entryPoints: [`src/${source}.ts`],
+  outfile: `dist/${file}`,
   bundle: true,
   platform: 'node',
   format: 'esm',

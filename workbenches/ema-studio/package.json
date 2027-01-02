@@ -2,7 +2,7 @@
   "name": "ema-studio",
   "type": "module",
   "penguin": {
-    "version": "2027.01.02.1",
+    "version": "2027.01.02.2",
     "modules": [{
       "name": "Workbench",
       "requires": {

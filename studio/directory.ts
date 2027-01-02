@@ -1,10 +1,7 @@
 export type Partner = { key: string; name: string; avatar?: string; host?: string; paused?: boolean }
-export type Message = { id: string; role: 'user' | 'companion'; text: string; at?: string }
-type Persona = {
-  id: string; name: string; paused?: boolean
-  displayName?: string | null; avatarDataUrl?: string | null
-}
-type Row = { id?: string; role: string; text: string; at?: string | number; timestamp?: string | number }
+export type Message = { id: string; role: 'user' | 'companion'; text: string; at: string }
+type Persona = { id: string; name: string; paused: boolean; avatarDataUrl?: string | null }
+type Row = { id: string; role: 'user' | 'assistant'; text: string; at: number }
 type Reply = { success: boolean; chat?: { messages: Row[] } }
 
 type Machine = {
@@ -52,27 +49,23 @@ function context() {
 }
 
 type Context = ReturnType<typeof context>
-type Service = 'ema' | 'use-ema'
-function site(ctx: Context, machine: string | null, service: Service) {
+function site(ctx: Context, machine: string | null) {
   const root = machine === null ? ctx.here : `${ctx.root}/server/${segment(machine)}`
-  if (service === 'ema') return { base: `${root}/api/ema`, project: `projectId=${segment(ctx.projectId)}` }
-  if (service !== 'use-ema' || machine === null) throw new Error('伙伴服务已变化，请刷新目录')
-  return { base: `${root}/api/plugins/@penguinharness/use-ema`, project: '' }
+  return `${root}/api/ema`
 }
 
-async function registrations(ctx: Context, machine: string | null, host: string, service: Service = 'ema'): Promise<Partner[]> {
-  const { base, project } = site(ctx, machine, service)
+async function registrations(ctx: Context, machine: string | null, host: string): Promise<Partner[]> {
   let directory: { personas: Persona[] }
   try {
-    directory = await request(base + '/personas' + (project ? '?' + project : ''))
+    directory = await request(`${site(ctx, machine)}/personas?projectId=${segment(ctx.projectId)}`)
   } catch (error) {
-    // 仅新版名单明确返回 404 才可选择远端已发布服务；本机没有服务即空目录。
-    if (!(error instanceof NotFound) || service !== 'ema') throw error
-    return machine === null ? [] : registrations(ctx, machine, host, 'use-ema')
+    // 只装工作台时本机可以没有 EMA；原机名单仍独立读取。
+    if (machine === null && error instanceof NotFound) return []
+    throw error
   }
-  return directory.personas.map(({ id, name, displayName, avatarDataUrl, paused }) => ({
-    key: JSON.stringify([ctx.here, ctx.projectId, machine, id, service]),
-    name: displayName?.trim() || name || id, host, paused: paused === true,
+  return directory.personas.map(({ id, name, avatarDataUrl, paused }) => ({
+    key: JSON.stringify([ctx.here, ctx.projectId, machine, id]),
+    name, host, paused: paused === true,
     ...(avatarDataUrl && /^data:image\/(png|webp|jpeg|gif);base64,/i.test(avatarDataUrl)
       ? { avatar: avatarDataUrl } : {}),
   }))
@@ -103,29 +96,25 @@ export async function list(): Promise<Partner[]> {
   return partners
 }
 
-// 原项目、主机和服务固定在 key 中；同名、同 ID、切项目或断连均不改投。
+// 固定工作台站点、项目、原机和伙伴；同名、同 ID、切项目或断连均不改投。
 async function conversation(key: string, turn?: { message: string; turnId: string }): Promise<Message[]> {
   const ctx = context()
-  const [here, projectId, machine, id, service] = JSON.parse(key)
+  const source = JSON.parse(key)
+  if (!Array.isArray(source) || source.length !== 4) throw new Error('伙伴目录已变化，请刷新')
+  const [here, projectId, machine, id] = source
   if (here !== ctx.here || projectId !== ctx.projectId || typeof id !== 'string' || !id) {
     throw new Error('伙伴目录已变化，请刷新')
   }
-  const { base, project } = site(ctx, machine, service)
-  const path = base + '/persona/chat'
-  const read = () => request<Reply>(path + '?id=' + encodeURIComponent(id) + (project ? '&' + project : ''))
-  let result = turn ? await request<Reply>(path, { id, projectId, ...turn }) : await read()
-  if (turn && result.success && !result.chat) result = await read()
+  const path = `${site(ctx, machine)}/persona/chat`
+  const result = turn
+    ? await request<Reply>(path, { id, projectId, ...turn })
+    : await request<Reply>(`${path}?id=${encodeURIComponent(id)}&projectId=${segment(projectId)}`)
   if (!result.success || !Array.isArray(result.chat?.messages)) throw new Error('暂时无法确认对话，请刷新查看')
   const messages: Message[] = []
-  result.chat.messages.forEach((row, index) => {
-    if ((row.role !== 'user' && row.role !== 'assistant') || typeof row.text !== 'string') return
-    const stamp = row.at ?? row.timestamp
-    const at = typeof stamp === 'number' ? new Date(stamp).toISOString() : stamp
-    messages.push({
-      id: row.id || `${key}:${index}`, role: row.role === 'user' ? 'user' : 'companion', text: row.text,
-      ...(at ? { at } : {}),
-    })
-  })
+  for (const { id, role, text, at } of result.chat.messages) {
+    if ((role !== 'user' && role !== 'assistant') || typeof text !== 'string') continue
+    messages.push({ id, role: role === 'user' ? 'user' : 'companion', text, at: new Date(at).toISOString() })
+  }
   return messages
 }
 

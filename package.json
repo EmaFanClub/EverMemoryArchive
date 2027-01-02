@@ -12,10 +12,13 @@
     "build": "node build.mjs"
   },
   "devDependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "@prismshadow/amsp": "0.2.21",
     "@prismshadow/penguin-core": "0.2.21",
     "@types/node": "22.20.5",
     "esbuild": "0.28.2",
     "hono": "4.13.16",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "zod": "4.6.7"
   }
 }
