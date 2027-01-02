@@ -3,7 +3,7 @@ import type { Observation } from './perception.ts'
 
 export type AttentionContext = {
   // Routing is supplied by the host, never inferred from a sender's words.
-  kind: 'direct' | 'notice' | 'return_at' | 'day' | 'sample' | 'event' | 'association'
+  kind: 'direct' | 'notice' | 'day' | 'sample' | 'event' | 'association'
   previous?: Observation
   concerns?: readonly Trace[]
   related?: readonly Trace[]
@@ -39,7 +39,7 @@ function linked(detail: Set<string>, source: Set<string>) {
 export function selectAttention(event: Observation, {
   kind, previous, concerns = [], related = [],
 }: AttentionContext): Attention {
-  if (kind === 'direct' || kind === 'notice' || kind === 'return_at') return 'foreground'
+  if (kind === 'direct' || kind === 'notice') return 'foreground'
   if (kind === 'day') return 'background'
 
   // Perception already suppresses unchanged measurements. A first reading is

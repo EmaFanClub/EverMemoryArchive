@@ -9,7 +9,7 @@ import { QQTransport } from './transport.ts'
 // cannot inherit it, nor can an ambiguous table select a recipient by order.
 function grant(db: DatabaseSync, appId: string): (QQBinding & { partner: string; ipcId: string }) | undefined {
   const row = db.prepare(`
-    SELECT q.partner,q.ipcId,q.kind,q.targetId,q.proactive,q.dailyProactiveCap
+    SELECT q.*
     FROM qq_binding q JOIN residents r ON r.id=q.partner AND r.ipcId=q.ipcId
     WHERE q.appId=? AND (SELECT count(*) FROM qq_binding)=1
   `).get(appId)
@@ -20,6 +20,7 @@ function grant(db: DatabaseSync, appId: string): (QQBinding & { partner: string;
       (proactive !== 0 && proactive !== 1) ||
       (limit !== null && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 0))) return
   return { partner, ipcId, kind, targetId, appId, proactive: proactive === 1,
+    welcomesContact: row.welcomesContact === 1,
     ...(limit === null ? {} : { dailyProactiveCap: limit }) }
 }
 
@@ -43,9 +44,10 @@ export function mountQQ(config: EmaPluginConfig, projects: ReadonlyMap<string, R
     if (revoked || port.partner !== partner) return false
     try {
       const now = grant(port.db, appId)
-      return now?.partner === partner && now.ipcId === ipcId && now.kind === binding.kind &&
-        now.targetId === binding.targetId && (!proactive || (now.proactive &&
-          now.dailyProactiveCap === binding.dailyProactiveCap))
+      if (now?.partner !== partner || now.ipcId !== ipcId || now.kind !== binding.kind ||
+          now.targetId !== binding.targetId) return false
+      binding.welcomesContact = now.welcomesContact // A preference, never a grant.
+      return !proactive || (now.proactive && now.dailyProactiveCap === binding.dailyProactiveCap)
     } catch { return false }
   })
   const unwatch = config.watch('ema-qq', next => {

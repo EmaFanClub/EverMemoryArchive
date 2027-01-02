@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto'
 import type { World, WorldPort } from '../../src/world.ts'
 import type { QQResult, QQTarget, QQTransport } from './transport.ts'
 
-export type QQBinding = QQTarget & { proactive: boolean; appId?: string; dailyProactiveCap?: number }
+export type QQBinding = QQTarget & {
+  proactive: boolean; appId?: string; dailyProactiveCap?: number; welcomesContact?: boolean
+}
 
 type Connection = { port: WorldPort; online: boolean; sending: boolean; denied: boolean; calendar?: Intl.DateTimeFormat }
 
@@ -141,7 +143,8 @@ export function qq(binding: QQBinding, transport: Pick<QQTransport, 'start' | 's
       const { port, calendar } = current
       const available = active(current) && (cap === undefined || (calendar &&
         Number(port.db.prepare(contacts).get(port.partner, calendar.format(Date.now()))?.n) < cap))
-      return name + (available ? '，可回复或主动联系' : '，限回复当次来信')
+      const preference = binding.welcomesContact === true ? '。对方表示过，欢迎我先开口。' : ''
+      return name + (available ? '，可回复或主动联系' : '，限回复当次来信') + preference
     },
     start, post,
     stop() {
