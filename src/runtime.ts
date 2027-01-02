@@ -1,39 +1,52 @@
+import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { Actor, type Input, type Session, type Tools } from './actor.ts'
+import { Actor, type Input, type Session } from './actor.ts'
 
-type LocalSession = Session & { close?(): void | Promise<void> }
-export type Partner = {
+export type Event = { id: string; origin: string; text: string }
+type Registration = {
   id: string
   name: string
-  open(id: string): LocalSession | Promise<LocalSession>
-  tools?: Tools
+  persona: string
+  agentId: string
+  ipcId: string
+  sessionId: string | null
+  avatarDataUrl: string | null
 }
-export type Message = {
+type Open = (resident: Registration, save: (id: string) => void) => Promise<Session & { close?(): void | Promise<void> }>
+type Cost = (ids: string[], from: string, to: string) => Promise<number | undefined>
+type Resident = {
+  actor: Actor
+  profile: Registration
+  timer?: NodeJS.Timeout
+  close(): Promise<void>
+}
+type Message = {
   seq: number
   role: 'user' | 'partner'
   text: string
   at: number
   requestId: string
 }
-export type Event = { id: string; origin: string; text: string }
-type Resident = { name: string; tools?: Tools; actor: Actor; close(): Promise<void> }
 
-function required(value: string): string {
+function required(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) throw new Error('Expected non-empty text')
   return value
 }
 
-// Only the host's local registry supplies identities. Stored rows never publish a partner.
+// One database per project. Registration is done by the operator, never by a chat request.
 export class Runtime {
   readonly #locals = new Map<string, Resident>()
-  readonly #database?: DatabaseSync
+  readonly #db: DatabaseSync
   #closing?: Promise<void>
 
-  constructor(file: string, locals: readonly Partner[]) {
-    if (locals.length === 0) return
-    const db = this.#database = new DatabaseSync(file, { timeout: 5000 })
+  constructor(file: string, open: Open, cost: Cost) {
+    const db = this.#db = new DatabaseSync(file, { timeout: 5000 })
     try {
       db.exec(`
+        CREATE TABLE IF NOT EXISTS residents (
+          id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, persona TEXT NOT NULL, avatarDataUrl TEXT,
+          agentId TEXT UNIQUE NOT NULL, ipcId TEXT UNIQUE NOT NULL, sessionId TEXT UNIQUE
+        );
         CREATE TABLE IF NOT EXISTS paused (partner TEXT PRIMARY KEY NOT NULL);
         CREATE TABLE IF NOT EXISTS requests (
           partner TEXT NOT NULL, requestId TEXT NOT NULL,
@@ -46,40 +59,72 @@ export class Runtime {
           FOREIGN KEY (partner, requestId) REFERENCES requests(partner, requestId)
         );
         CREATE INDEX IF NOT EXISTS conversation ON messages(partner, seq);
+        CREATE TABLE IF NOT EXISTS experiences (
+          seq INTEGER PRIMARY KEY, partner TEXT NOT NULL, origin TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS experienced ON experiences(partner, at);
+        CREATE TABLE IF NOT EXISTS intentions (
+          partner TEXT PRIMARY KEY NOT NULL, due INTEGER NOT NULL, reason TEXT NOT NULL, eventId TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS allowance (
+          partner TEXT PRIMARY KEY NOT NULL, timeZone TEXT NOT NULL, daily REAL NOT NULL, monthly REAL NOT NULL,
+          reserve REAL NOT NULL CHECK (reserve > 0)
+        );
+        CREATE TABLE IF NOT EXISTS expenses (
+          seq INTEGER PRIMARY KEY, partner TEXT NOT NULL, day TEXT NOT NULL, usd REAL
+        );
+        CREATE TEMP VIEW memories AS
+          SELECT seq, partner, 'studio:' || role AS origin, text, at FROM messages
+          UNION ALL SELECT seq, partner, origin, text, at FROM experiences;
       `)
-      const paused = db.prepare('SELECT 1 FROM paused WHERE partner = ?')
-      for (const { id, name, open, tools } of locals) {
-        if (this.#locals.has(required(id))) throw new Error('Duplicate local partner')
-        let session: LocalSession | undefined
+      const profiles = db.prepare('SELECT * FROM residents').all() as Registration[]
+      for (const profile of profiles) {
+        const id = required(profile.id)
+        let session: Awaited<ReturnType<Open>> | undefined
         const actor = new Actor(id, {
-          // Inside the actor queue: concurrent first turns share one session.
-          async turn(input, tools) {
-            session ??= await open(id)
-            await session.turn(input, tools)
+          turn: async (input, tools) => {
+            const autonomous = input.kind === 'notice'
+            const charge = autonomous ? this.#approve(id) : undefined
+            if (autonomous && !charge) return
+            if (profile.sessionId) delete input.recent
+            const previous = profile.sessionId
+            try {
+              session ??= await open(profile, sessionId => {
+                db.prepare('UPDATE residents SET sessionId=? WHERE id=?').run(required(sessionId), id)
+                profile.sessionId = sessionId
+              })
+              await session.turn(input, tools)
+            } finally {
+              if (charge) {
+                const ids = new Set([previous, profile.sessionId])
+                const sessions = [...ids].filter((v): v is string => v !== null)
+                const usd = session ? await cost(sessions, charge.from, new Date().toISOString()).catch(() => undefined) : 0
+                if (usd !== undefined) db.prepare('UPDATE expenses SET usd=? WHERE seq=?').run(usd, charge.seq)
+                else console.error('EMA: autonomous cost unresolved; no further draw this month')
+              }
+            }
           },
         })
-        if (paused.get(id)) actor.pause()
+        if (db.prepare('SELECT 1 FROM paused WHERE partner=?').get(id)) actor.pause()
         this.#locals.set(id, {
-          name: required(name), actor, tools,
+          profile, actor,
           async close() {
             await actor.close()
             await session?.close?.()
           },
         })
       }
+      for (const id of this.#locals.keys()) this.#arm(id)
     } catch (error) {
+      for (const r of this.#locals.values()) clearTimeout(r.timer)
       db.close()
       throw error
     }
   }
 
   list() {
-    return Array.from(this.#locals, ([id, { name, actor }]) => ({ id, name, paused: actor.paused }))
-  }
-
-  get #db(): DatabaseSync {
-    if (!this.#database) throw new Error('No local partners')
-    return this.#database
+    return Array.from(this.#locals, ([id, { profile: { name, avatarDataUrl }, actor }]) =>
+      ({ id, name, avatarDataUrl, paused: actor.paused }))
   }
 
   #resident(id: string): Resident {
@@ -93,22 +138,37 @@ export class Runtime {
     const { actor } = this.#resident(id)
     if (paused === actor.paused) return
     if (paused) {
-      this.#db.prepare('INSERT OR IGNORE INTO paused VALUES (?)').run(id)
+      this.#db.prepare('INSERT INTO paused VALUES (?)').run(id)
       actor.pause()
     } else {
       this.#db.prepare('DELETE FROM paused WHERE partner = ?').run(id)
       actor.resume()
     }
+    this.#arm(id)
   }
 
   history(id: string, after = 0, limit = 100): Message[] {
     this.#resident(id)
-    if (!Number.isSafeInteger(after) || after < 0 ||
-        !Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new RangeError('Invalid page')
     return this.#db.prepare(`
       SELECT seq, role, text, at, requestId FROM messages
       WHERE partner = ? AND seq > ? ORDER BY seq LIMIT ?
     `).all(id, after, limit) as Message[]
+  }
+
+  // One timeline. The presentation limit affects the current prompt, never persisted events.
+  #remember(id: string, query = '') {
+    const rows = this.#db.prepare(`
+      SELECT origin, text, at FROM memories WHERE partner=? AND instr(lower(text), lower(?))
+      ORDER BY at DESC, seq DESC
+    `).iterate(id, query)
+    const selected: NonNullable<Input['recent']> = []
+    let bytes = 0
+    for (const row of rows) {
+      bytes += Buffer.byteLength(JSON.stringify(row))
+      if (bytes > 32 * 1024 && selected.length) break
+      selected.push(row as (typeof selected)[number])
+    }
+    return selected.reverse()
   }
 
   #transaction<T>(write: () => T): T {
@@ -123,11 +183,51 @@ export class Runtime {
     }
   }
 
-  #append(id: string, requestId: string, role: Message['role'], lines: string[]): void {
-    const insert = this.#db.prepare(`
-      INSERT INTO messages(partner, requestId, role, text, at) VALUES (?, ?, ?, ?, ?)
-    `)
+  #append(id: string, requestId: string, role: Message['role'], lines: string[]) {
+    const insert = this.#db.prepare('INSERT INTO messages(partner,requestId,role,text,at) VALUES (?,?,?,?,?)')
     for (const line of lines) insert.run(id, requestId, role, required(line), Date.now())
+  }
+
+  // Admission is checked once, inside the actor queue. A completed turn is never rejected for its price.
+  #approve(id: string) {
+    const limit = this.#db.prepare('SELECT * FROM allowance WHERE partner=?').get(id)
+    if (!limit) return
+    const { timeZone, daily, monthly, reserve } = limit as { timeZone: string; daily: number; monthly: number; reserve: number }
+    const now = new Date()
+    const day = now.toLocaleDateString('sv-SE', { timeZone })
+    const used = this.#db.prepare(`
+      SELECT total(usd) AS month, total(usd) FILTER (WHERE day=?) AS today, count(*)-count(usd) AS pending
+      FROM expenses WHERE partner=? AND day LIKE ?
+    `).get(day, id, day.slice(0, 7) + '%') as { month: number; today: number; pending: number }
+    if (used.pending || used.today + reserve > daily || used.month + reserve > monthly) return
+    const row = this.#db.prepare('INSERT INTO expenses(partner,day) VALUES(?,?)').run(id, day)
+    return { from: now.toISOString(), seq: row.lastInsertRowid }
+  }
+
+  // A resident can choose when to pick up a thought. No poll and no automatic model call on boot.
+  #plan(id: string, args: unknown) {
+    if (!this.#db.prepare('SELECT 1 FROM allowance WHERE partner=?').get(id)) throw Error('No autonomous allowance')
+    if (typeof args !== 'object' || !args || !('at' in args) || !('reason' in args)) throw Error('Expected at and reason')
+    const due = Date.parse(required(args.at))
+    if (!(due > Date.now())) throw Error('Choose a future time')
+    this.#db.prepare('INSERT OR REPLACE INTO intentions(partner,due,reason,eventId) VALUES(?,?,?,?)')
+      .run(id, due, required(args.reason), randomUUID())
+    this.#arm(id)
+    return { at: new Date(due).toISOString() }
+  }
+
+  #arm(id: string) {
+    const resident = this.#resident(id)
+    clearTimeout(resident.timer)
+    if (resident.actor.paused) return
+    const saved = this.#db.prepare('SELECT due,reason,eventId FROM intentions WHERE partner=?').get(id)
+    if (!saved) return
+    const { due, reason, eventId } = saved as { due: number; reason: string; eventId: string }
+    resident.timer = setTimeout(() => {
+      if (due > Date.now()) return this.#arm(id)
+      void this.notice(id, { id: eventId, origin: 'self', text: reason })
+        .catch(() => console.error('EMA: could not attend to scheduled thought'))
+    }, Math.max(0, Math.min(due - Date.now(), 2_147_483_647))).unref()
   }
 
   send(id: string, requestId: string, text: string) {
@@ -142,43 +242,48 @@ export class Runtime {
     return this.#deliver(id, 'notice', input)
   }
 
-  async #deliver(id: string, kind: Input['kind'], { id: requestId, origin, text }: Event): Promise<'done' | 'duplicate'> {
-    const { actor, tools } = this.#resident(id)
-    const { post, act, recall } = tools ?? {}
+  async #deliver(id: string, kind: Input['kind'], { id: requestId, origin, text }: Event) {
+    const { actor, profile } = this.#resident(id)
+    if (actor.paused) return 'paused'
     required(origin)
     required(text)
-    // Commit before external effects. Even a failed or interrupted turn cannot be replayed.
+    const recent = profile.sessionId ? undefined : this.#remember(id)
     const fresh = this.#transaction(() => {
-      const result = this.#db.prepare(`
-        INSERT INTO requests VALUES (?, ?) ON CONFLICT DO NOTHING
-      `).run(id, required(requestId))
+      const result = this.#db.prepare('INSERT INTO requests VALUES (?, ?) ON CONFLICT DO NOTHING')
+        .run(id, required(requestId))
       if (!result.changes) return false
       if (kind === 'studio') this.#append(id, requestId, 'user', [text])
+      else {
+        this.#db.prepare('INSERT INTO experiences(partner,origin,text,at) VALUES(?,?,?,?)').run(id, origin, text, Date.now())
+        this.#db.prepare('DELETE FROM intentions WHERE partner=? AND eventId=?').run(id, requestId)
+      }
       return true
     })
     if (!fresh) return 'duplicate'
-
     await actor[kind](text, {
-      act, recall,
+      recall: async query => this.#remember(id, query),
+      act: async (action, args) => {
+        if (action !== 'return_at') throw new Error('Unknown action')
+        return this.#plan(id, args)
+      },
       post: async (to, messages) => {
-        if (to !== 'studio') {
-          if (!post) throw new Error('No destination available')
-          return post(to, messages)
-        }
+        if (to !== 'studio') throw new Error('No destination available')
         if (!Array.isArray(messages) || !messages.length) throw new Error('Missing messages')
         this.#transaction(() => this.#append(id, requestId, 'partner', messages))
         return { posted: messages.length }
       },
-    }, { id: requestId, origin })
+    }, { id: requestId, origin, recent })
     return 'done'
   }
 
   close(): Promise<void> {
-    return this.#closing ??= Promise.allSettled(Array.from(this.#locals.values(), local => local.close()))
-      .then(results => {
-        this.#database?.close()
-        const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
-        if (errors.length) throw new AggregateError(errors, 'Closing local sessions failed')
-      })
+    return this.#closing ??= Promise.allSettled(Array.from(this.#locals.values(), local => {
+      clearTimeout(local.timer)
+      return local.close()
+    })).then(results => {
+      this.#db.close()
+      const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
+      if (errors.length) throw new AggregateError(errors, 'Closing local sessions failed')
+    })
   }
 }

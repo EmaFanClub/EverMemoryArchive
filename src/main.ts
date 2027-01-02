@@ -1,15 +1,27 @@
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { Hono } from 'hono'
 import {
-  Bind, Component, Interface, Use, type ClassCtx, type Opaque, type Plugin, type Slot,
+  Bind, Component, Interface, Use, type ClassCtx, type Plugin,
 } from '@prismshadow/penguin-core/plugin'
-import { Runtime, type Event, type Partner } from './runtime.ts'
+import { Runtime, type Event } from './runtime.ts'
+import { EmaSessions, EmaSessionAccess } from './session.ts'
 
-// Only Penguin modules can register a local resident. Their bound factory owns
-// the native session, tool permissions and approvals; a client cannot supply one.
-export type LocalBinding = Pick<Partner, 'open' | 'tools'>
-export interface EmaSlots {
-  locals: Slot<{ projectId: string; personaId: string; name: string }, Opaque<'LocalBinding', LocalBinding>>
+@Interface()
+export abstract class EmaProjects {
+  abstract listAll(): { projectId: string; ownerUserId: string; createdAt: string }[]
+}
+
+@Interface()
+export abstract class EmaModules {
+  abstract status(projectId: string, viewer: { userId: string; isAdmin: boolean }):
+    Promise<{ package: string; listed: boolean; state: string }[]>
+}
+
+@Interface()
+export abstract class EmaUsage {
+  abstract dailyCostForSessions(projectId: string, sessions: readonly string[], from: string, to: string):
+    Promise<{ date: string; cost: number }[]>
 }
 
 @Interface()
@@ -29,40 +41,6 @@ function valid(value: unknown, max = 256): value is string {
   return typeof value === 'string' && value.length <= max && !!value.trim() && !value.includes('\0')
 }
 
-function registry({ contributions, effect }: ClassCtx, layout: EmaLayout) {
-  const projects = new Map<string, Partner[]>()
-  const active = new Map<string, Runtime>()
-  for (const { data, code } of contributions.locals ?? []) {
-    const { projectId, personaId: id, name } = data
-    const binding = code as LocalBinding | undefined
-    if (!valid(projectId) || !valid(id) || !valid(name) || typeof binding?.open !== 'function') {
-      throw new Error('Invalid Ema.locals registration')
-    }
-    const locals = projects.get(projectId) ?? []
-    if (locals.some(local => local.id === id)) throw new Error('Duplicate Ema.locals registration')
-    locals.push({ id, name, open: binding.open.bind(binding), tools: binding.tools })
-    projects.set(projectId, locals)
-  }
-  effect(() => {
-    projects.clear()
-    for (const runtime of active.values()) {
-      void runtime.close().catch(() => console.error('EMA session shutdown failed'))
-    }
-    active.clear()
-  })
-  return (projectId: string) => {
-    const locals = projects.get(projectId)
-    if (!locals) return
-    let runtime = active.get(projectId)
-    if (!runtime) {
-      const file = join(layout.projectDir(projectId), 'ema.sqlite')
-      runtime = new Runtime(file, locals)
-      active.set(projectId, runtime)
-    }
-    return runtime
-  }
-}
-
 function conversation(local: Runtime, id: string) {
   const messages = []
   let after = 0
@@ -79,7 +57,7 @@ function conversation(local: Runtime, id: string) {
 
 @Component({
   contributes: {
-    'PluginLibraryModule.cards': [{ id: 'ema.card', title: 'EMA Studio', onboarding: 'ema-studio' }],
+    'PluginLibraryModule.cards': [{ id: 'ema.card', title: 'EMA Studio' }],
     'PluginLibraryModule.workbenches': [{ id: 'ema.studio', name: 'ema-studio', path: 'workbenches/ema-studio' }],
     'HttpModule.routes': [{ id: 'ema.routes', prefix: '/api/ema', auth: 'user', order: 45 }],
   },
@@ -87,24 +65,50 @@ function conversation(local: Runtime, id: string) {
 export class Ema {
   @Use() access!: EmaAccess
   @Use() layout!: EmaLayout
+  @Use() projects!: EmaProjects
+  @Use() modules!: EmaModules
+  @Use() sessions!: EmaSessionAccess
+  @Use() usage!: EmaUsage
   @Bind('ema.routes') routes!: Hono<Env>
-  #localFor!: ReturnType<typeof registry>
+  readonly #active = new Map<string, Runtime>()
 
   // Penguin component methods only. World producers never supply a session or tools.
   async world(projectId: string, id: string, input: Event) {
-    const local = this.#localFor(projectId)
+    const local = this.#active.get(projectId)
     if (!local) throw new Error('No local partners')
     return local.world(id, input)
   }
 
   async notice(projectId: string, id: string, input: Event) {
-    const local = this.#localFor(projectId)
+    const local = this.#active.get(projectId)
     if (!local) throw new Error('No local partners')
     return local.notice(id, input)
   }
 
-  setup(ctx: ClassCtx) {
-    this.#localFor = registry(ctx, this.layout)
+  async #mount(projectId: string, userId: string) {
+    const file = join(this.layout.projectDir(projectId), 'ema.sqlite')
+    if (!existsSync(file)) return
+    const enabled = await this.modules.status(projectId, { userId, isAdmin: false })
+    if (!enabled.some(m => m.package === '@penguinharness/ema' && m.listed)) return
+    if (!this.#active.has(projectId)) {
+      this.#active.set(projectId, new Runtime(file,
+        (resident, save) => this.sessions.open(projectId, resident, save),
+        async (ids, from, to) => {
+          const days = await this.usage.dailyCostForSessions(projectId, ids, from, to)
+          if (days.length) return days.reduce((total, day) => total + day.cost, 0)
+        }))
+    }
+    return this.#active.get(projectId)
+  }
+
+  async setup(ctx: ClassCtx) {
+    // Opening Studio is not a prerequisite for a resident to be awake.
+    ctx.effect(async () => {
+      const closing = Array.from(this.#active.values(), runtime => runtime.close())
+      this.#active.clear()
+      await Promise.all(closing).catch(() => console.error('EMA: session shutdown failed'))
+    })
+    for (const p of this.projects.listAll()) await this.#mount(p.projectId, p.ownerUserId)
     const app = this.routes = new Hono<Env>()
     app.onError((_error, c) => c.json({ error: 'local_session_unavailable' }, 503))
     app.use('*', async (c, next) => {
@@ -119,7 +123,7 @@ export class Ema {
       }
       if (!this.access.canAccess(userId, input.projectId)) return c.json({ error: 'forbidden' }, 403)
       c.set('input', input as Fields)
-      c.set('local', this.#localFor(input.projectId))
+      c.set('local', this.#active.get(input.projectId) ?? await this.#mount(input.projectId, userId))
       await next()
     })
     app.get('/personas', c => c.json({ personas: c.var.local?.list() ?? [] }))
@@ -135,11 +139,11 @@ export class Ema {
       }
       if (c.req.method === 'POST') {
         if (!valid(turnId) || !valid(message, 65536)) return c.json({ error: 'invalid_request' }, 400)
-        await local.send(id, turnId, message)
+        if (await local.send(id, turnId, message) === 'paused') return c.json({ error: 'paused' }, 409)
       }
       return c.json(conversation(local, id))
     })
   }
 }
 
-export default { modules: [Ema] } satisfies Plugin
+export default { modules: [EmaSessions, Ema] } satisfies Plugin
