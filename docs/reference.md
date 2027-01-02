@@ -21,7 +21,9 @@ World 直接输入 ────────────────────�
 
 [入口](../src/main.ts)随 Penguin 插件启动。仅为已列出 `@penguinharness/ema`、且项目目录已有 `ema.sqlite` 的项目挂载 [Runtime](../src/runtime.ts)。没有登记的项目返回空名单，不建伙伴。启动时恢复暂停状态和未到期的约定；关闭时撤销计时，等已进入队列的回合收尾，再关闭数据库。
 
-每个伙伴在 `residents` 登记自己的 ID、名字、人设、可选头像、专属 Penguin Agent、工具通道 UUID 和会话 ID。Agent 使用原机批准的模型和权限，以 stdio 注册名为 `ema` 的 MCP 服务：Node 运行本插件的 `dist/ema-mcp.mjs`，参数为该伙伴的通道 UUID。会话 ID 初始为空，首轮由 Penguin 创建；之后只续接匹配本项目、Agent 和工作台来源的会话。运行时不读取旧版目录、旧会话句柄或旧接口。
+每个伙伴在 `residents` 登记自己的 ID、名字、人设、可选头像、专属 Penguin Agent、模型引用（`provider`、`modelId`）、工具通道 UUID 和会话 ID。原机的 Penguin 管理模型和权限。Agent 以 stdio 注册名为 `ema` 的 MCP 服务：Node 运行本插件的 `dist/ema-mcp.mjs`，参数为该伙伴的通道 UUID。
+
+首次输入由 Penguin 按伙伴选定的模型创建会话，不更改项目默认模型。之后只续接匹配本项目、Agent 和工作台来源的会话。运行时不读取旧版目录、旧会话句柄或旧接口。
 
 ## 一次输入
 

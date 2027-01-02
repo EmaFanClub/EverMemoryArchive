@@ -8,6 +8,8 @@ type Registration = {
   name: string
   persona: string
   agentId: string
+  provider: string
+  modelId: string
   ipcId: string
   sessionId: string | null
   avatarDataUrl: string | null
@@ -45,6 +47,7 @@ export class Runtime {
       db.exec(`
         CREATE TABLE IF NOT EXISTS residents (
           id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, persona TEXT NOT NULL, avatarDataUrl TEXT,
+          provider TEXT NOT NULL, modelId TEXT NOT NULL,
           agentId TEXT UNIQUE NOT NULL, ipcId TEXT UNIQUE NOT NULL, sessionId TEXT UNIQUE
         );
         CREATE TABLE IF NOT EXISTS paused (partner TEXT PRIMARY KEY NOT NULL);
