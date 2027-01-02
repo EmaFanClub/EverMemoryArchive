@@ -5,6 +5,7 @@ import { userText, type AmspRecord, type ToolCallPayload } from '@prismshadow/am
 import { Component, Interface, Use, type Opaque } from '@prismshadow/penguin-core/plugin'
 import type { Input, Session, Tools } from './actor.ts'
 import { address, read } from './ema-ipc.ts'
+import { planAction } from './plan.ts'
 
 type Owner = { projectId: string; agentId: string }
 type Resident = {
@@ -44,7 +45,7 @@ function prompt(first: Resident | undefined, input: Input, tools: Tools) {
   return userText([
     ...(first ? [`我是${first.name}。\n${first.persona}`] : []),
     input.plan
-      ? 'plan.now 是我的当地时间。items 是我定的日程，current 和 next 是当前和下一段的打算，不代表已经发生。'
+      ? 'plan.now 是我的当地时间。current 和 next 是当前和下一项打算，不代表已经发生。' + planAction
       : `此刻：${new Date().toISOString()}。`,
     `可用工具：${Object.keys(tools).join('、')}。`,
     'origin 是来源，不一定能在那里发言。places 的键是此刻可用的地址，值说明那里的情况。',

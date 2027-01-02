@@ -3,6 +3,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
 import { address, read } from './ema-ipc.ts'
+import { planAction } from './plan.ts'
 
 const path = address(process.argv[2])
 const server = new McpServer({ name: 'ema', version: '1.0.0' })
@@ -28,7 +29,7 @@ server.registerTool('post', {
   inputSchema: z.strictObject({ to: text, messages: z.array(text).min(1) }),
 }, forward('post'))
 server.registerTool('act', {
-  description: '安排或调整自己的日程：action 为 plan，args 为 {items:[{at,reason}]}。at 用 HH:mm 表示每天的当地时间，带时区的未来 ISO 时间只提醒一次。每次替换整份日程，items:[] 清空。地点动作按本轮 places 的说明用 place.action。',
+  description: planAction + '地点动作按本轮 places 的说明用 place.action。',
   inputSchema: z.strictObject({ action: text, args: z.record(z.string(), z.unknown()).optional() }),
 }, forward('act'))
 server.registerTool('recall', {

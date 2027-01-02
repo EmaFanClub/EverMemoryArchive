@@ -5,7 +5,7 @@ import { selectAttention, type Attention } from './attention.ts'
 import { Dreaming } from './dreaming.ts'
 import { localMemory, type Memory, type Trace } from './memory.ts'
 import { Perception, type Observation, type Percept } from './perception.ts'
-import { planItems, schedule, type PlanItem } from './plan.ts'
+import { PlanInputError, planItems, schedule, type PlanItem } from './plan.ts'
 import type { World } from './world.ts'
 
 type Registration = {
@@ -336,7 +336,13 @@ export class Runtime {
     const id = r.actor.id
     if (!this.#db.prepare('SELECT 1 FROM allowance WHERE partner=?').get(id)) throw Error('No autonomous allowance')
     const now = Date.now()
-    const items = planItems((args as { items?: unknown } | undefined)?.items, now)
+    let items: PlanItem[]
+    try {
+      items = planItems((args as { items?: unknown } | undefined)?.items, now)
+    } catch (error) {
+      if (!(error instanceof PlanInputError)) throw error
+      return `日程未保存：${error.message}。原计划保持不变。`
+    }
     this.#db.prepare('INSERT OR REPLACE INTO plans(partner,items) VALUES(?,?)').run(id, JSON.stringify(items))
     this.#arm(r, now)
     return { items }
@@ -362,19 +368,19 @@ export class Runtime {
       this.#db.prepare('UPDATE plans SET items=? WHERE partner=?').run(JSON.stringify(items), id)
     }
     const { current, next } = schedule(items, timeZone, now)
-    const point = (p?: PlanItem) => p && { at: p.at, reason: p.reason }
+    const point = (p?: PlanItem) => p && { at: p.at, text: p.text }
     r.plan = {
       now: new Date(now).toLocaleString('sv-SE', { timeZone }), timeZone, items, current: point(current), next: point(next),
     }
     const key = randomUUID()
-    r.intention = next && { key, origin: 'self', text: next.reason, at }
+    r.intention = next && { key, origin: 'self', text: next.text, at }
     if (!next && !(saved.partner && raw === null)) return
     r.timer = setTimeout(() => {
       if (next) {
         const since = this.#arm(r, at) // Continue even when silent or out of budget.
         if (next.due > Date.now() || (since !== undefined && since > next.due)) return
       }
-      const text = next ? `计划提醒：${next.at} ${next.reason}`
+      const text = next ? `计划提醒：${next.at} ${next.text}`
         : '这是我给自己安排日常的时间。从醒来，到吃饭、休息、入睡，我想怎样过一天？我用 act 的 plan 记下自己选的作息，之后随时能改，也可以留空。'
       void this.#deliver(id, 'plan', { id: key, origin: 'self', text })
         .catch(() => console.error('EMA: could not attend to plan'))
