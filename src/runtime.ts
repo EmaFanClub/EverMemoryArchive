@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { Actor, type Session } from './actor.ts'
+import { Actor, type Input, type Session } from './actor.ts'
 import { selectAttention, type Attention } from './attention.ts'
 import { Dreaming } from './dreaming.ts'
 import { localMemory, type Memory, type Trace } from './memory.ts'
 import { Perception, type Observation, type Percept } from './perception.ts'
+import { planItems, schedule, type PlanItem } from './plan.ts'
 import type { World } from './world.ts'
 
 type Registration = {
@@ -21,7 +22,7 @@ type Registration = {
 type Open = (resident: Registration, save: (id: string) => void) => Promise<Session & { close?(): void | Promise<void> }>
 type Cost = (ids: string[], from: string, to: string) => Promise<number | undefined>
 type Observer = (seq: number | null) => void
-type Source = 'studio' | 'world' | 'passive' | 'notice' | 'day' | 'return_at'
+type Source = 'studio' | 'world' | 'passive' | 'notice' | 'day' | 'plan'
 type Resident = {
   actor: Actor
   profile: Registration
@@ -34,6 +35,7 @@ type Resident = {
   clue?: string
   speech?: Trace
   intention?: Trace
+  plan?: Input['plan']
   observers: Set<Observer>
   timer?: NodeJS.Timeout
   close(): Promise<void>
@@ -91,9 +93,7 @@ export class Runtime {
           seq INTEGER PRIMARY KEY, partner TEXT NOT NULL, origin TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS experienced ON experiences(partner, at);
-        CREATE TABLE IF NOT EXISTS intentions (
-          partner TEXT PRIMARY KEY NOT NULL, due INTEGER NOT NULL, reason TEXT NOT NULL, eventId TEXT NOT NULL
-        );
+        CREATE TABLE IF NOT EXISTS plans (partner TEXT PRIMARY KEY NOT NULL, items TEXT);
         CREATE TABLE IF NOT EXISTS allowance (
           partner TEXT PRIMARY KEY NOT NULL, timeZone TEXT NOT NULL, daily REAL NOT NULL, monthly REAL NOT NULL,
           reserve REAL NOT NULL CHECK (reserve > 0)
@@ -120,9 +120,16 @@ export class Runtime {
             // A queued conversation or an explicit recall may have taken this hit first.
             const surfaced = input.recalled?.[0]
             if (surfaced && !dreaming?.pending(surfaced.key)) return
+            // The plan could have changed while this reminder waited behind another turn.
+            if (input.plan && input.plan !== local.plan) return
             const autonomous = input.kind === 'notice'
             const charge = autonomous ? this.#approve(id) : undefined
             if (autonomous && !charge) return
+            if (input.plan) db.prepare("UPDATE plans SET items='[]' WHERE partner=? AND items IS NULL").run(id)
+            if (local.plan) {
+              const now = new Date().toLocaleString('sv-SE', { timeZone: local.plan.timeZone })
+              input.plan = { ...local.plan, now }
+            }
             if (profile.sessionId) delete input.recent
             input.scene = perception.scene()
             const known = [...input.recent ?? [], ...input.recalled ?? []]
@@ -208,13 +215,18 @@ export class Runtime {
 
   #start(r: Resident, place: string, world: World) {
     const { epoch, actor: { id: partner } } = r
-    const emit = (source: 'world' | 'passive' | 'notice') => async (id: string, text: string) => {
+    const emit = async (source: 'world' | 'passive' | 'notice', input: Omit<Percept, 'origin'>) => {
       if (epoch !== r.epoch || r.worlds.get(place) !== world) return 'paused'
-      const event = { id: `world:${place}:${required(id)}`, origin: place, text }
-      return this.#deliver(partner, source, event, source === 'world' ? id : undefined)
+      const event = { ...input, id: `world:${place}:${required(input.id)}`, origin: place }
+      return this.#deliver(partner, source, event, source === 'world' ? input.id : undefined)
     }
     try {
-      world.start({ partner, db: this.#db, direct: emit('world'), observe: emit('passive'), notice: emit('notice') })
+      world.start({
+        partner, db: this.#db,
+        direct: (id, text) => emit('world', { id, text }),
+        observe: input => emit('passive', input),
+        notice: (id, text) => emit('notice', { id, text }),
+      })
     } catch (error) {
       r.worlds.delete(place)
       this.#attached.delete(world)
@@ -239,7 +251,7 @@ export class Runtime {
         r.dreaming.warm({ id: last.key, origin: last.origin, text: last.text, at: last.at })
       }
     }
-    this.#arm(r.actor.id)
+    this.#arm(r)
     for (const [place, world] of r.worlds) {
       try { this.#start(r, place, world) } catch { console.error('EMA: could not restart world') }
     }
@@ -320,31 +332,54 @@ export class Runtime {
     return { from: now.toISOString(), seq: row.lastInsertRowid }
   }
 
-  // A resident can choose when to pick up a thought. No poll and no automatic model call on boot.
-  #plan(id: string, args: unknown) {
+  #plan(r: Resident, args: unknown) {
+    const id = r.actor.id
     if (!this.#db.prepare('SELECT 1 FROM allowance WHERE partner=?').get(id)) throw Error('No autonomous allowance')
-    if (typeof args !== 'object' || !args || !('at' in args) || !('reason' in args)) throw Error('Expected at and reason')
-    const due = Date.parse(required(args.at))
-    if (!(due > Date.now())) throw Error('Choose a future time')
-    this.#db.prepare('INSERT OR REPLACE INTO intentions(partner,due,reason,eventId) VALUES(?,?,?,?)')
-      .run(id, due, required(args.reason), randomUUID())
-    if (!this.#closing) this.#arm(id, Date.now())
-    return { at: new Date(due).toISOString() }
+    const now = Date.now()
+    const items = planItems((args as { items?: unknown } | undefined)?.items, now)
+    this.#db.prepare('INSERT OR REPLACE INTO plans(partner,items) VALUES(?,?)').run(id, JSON.stringify(items))
+    this.#arm(r, now)
+    return { items }
   }
 
-  #arm(id: string, at = 0) {
-    const resident = this.#resident(id)
-    clearTimeout(resident.timer)
-    if (resident.actor.paused) return
-    const saved = this.#db.prepare('SELECT due,reason,eventId FROM intentions WHERE partner=?').get(id)
-    if (!saved) return
-    const { due, reason, eventId } = saved as { due: number; reason: string; eventId: string }
-    if (resident.intention?.key !== eventId) resident.intention = { key: eventId, origin: 'self', text: reason, at }
-    resident.timer = setTimeout(() => {
-      if (due > Date.now()) return this.#arm(id)
-      void this.#deliver(id, 'return_at', { id: eventId, origin: 'self', text: reason })
-        .catch(() => console.error('EMA: could not attend to scheduled thought'))
-    }, Math.max(0, Math.min(due - Date.now(), 2_147_483_647))).unref()
+  // NULL is an operator's one-time invitation; [] is a choice to leave the calendar empty.
+  #arm(r: Resident, at = 0): number | undefined {
+    clearTimeout(r.timer)
+    if (this.#closing || r.actor.paused) return
+    const id = r.actor.id
+    const saved = this.#db.prepare(`
+      SELECT a.timeZone, p.partner, p.items FROM allowance a LEFT JOIN plans p USING(partner) WHERE a.partner=?
+    `).get(id)
+    if (!saved) {
+      r.intention = r.plan = undefined
+      return
+    }
+    const { timeZone, items: raw } = saved as { timeZone: string; items: string | null }
+    const now = Date.now()
+    const all: PlanItem[] = JSON.parse(raw ?? '[]')
+    const items = all.filter(({ at }) => at.length === 5 || Date.parse(at) > now)
+    if (items.length !== all.length) {
+      this.#db.prepare('UPDATE plans SET items=? WHERE partner=?').run(JSON.stringify(items), id)
+    }
+    const { current, next } = schedule(items, timeZone, now)
+    const point = (p?: PlanItem) => p && { at: p.at, reason: p.reason }
+    r.plan = {
+      now: new Date(now).toLocaleString('sv-SE', { timeZone }), timeZone, items, current: point(current), next: point(next),
+    }
+    const key = randomUUID()
+    r.intention = next && { key, origin: 'self', text: next.reason, at }
+    if (!next && !(saved.partner && raw === null)) return
+    r.timer = setTimeout(() => {
+      if (next) {
+        const since = this.#arm(r, at) // Continue even when silent or out of budget.
+        if (next.due > Date.now() || (since !== undefined && since > next.due)) return
+      }
+      const text = next ? `计划提醒：${next.at} ${next.reason}`
+        : '这是我给自己安排日常的时间。从醒来，到吃饭、休息、入睡，我想怎样过一天？我用 act 的 plan 记下自己选的作息，之后随时能改，也可以留空。'
+      void this.#deliver(id, 'plan', { id: key, origin: 'self', text })
+        .catch(() => console.error('EMA: could not attend to plan'))
+    }, next ? Math.max(0, Math.min(next.due - Date.now(), 2_147_483_647)) : 0).unref()
+    return current?.due
   }
 
   send(id: string, requestId: string, text: string) {
@@ -402,7 +437,7 @@ export class Runtime {
       return 'unchanged'
     }
     const kind = source === 'passive' ? (event.subject ? 'sample' : 'event')
-      : source === 'studio' || source === 'world' ? 'direct' : source
+      : source === 'studio' || source === 'world' ? 'direct' : source === 'plan' ? 'notice' : source
     const attention = selectAttention(event, { kind, previous,
       concerns: source === 'passive' ? this.#concerns(r) : undefined })
     return this.#accept(r, source, event, attention, { commit, replyTo })
@@ -423,30 +458,30 @@ export class Runtime {
     const seq = this.#transaction(() => {
       if (!this.#claim(id, requestId)) return
       if (source === 'studio') return this.#append(id, requestId, 'user', [text]).seq
-      if (source === 'association') return 0
-      if (source === 'return_at') this.#db.prepare('DELETE FROM intentions WHERE partner=? AND eventId=?').run(id, requestId)
+      if (source === 'association' || source === 'plan') return 0
       return this.#experience(id, origin, text, at)
     })
     if (seq === undefined) return 'duplicate'
     commit?.()
-    if (source === 'return_at') r.intention = undefined
     if (source === 'studio') this.#publish(r, seq)
-    if (source !== 'association' && attention !== 'record') {
+    if (source !== 'association' && source !== 'plan' && attention !== 'record') {
       const key = (source === 'studio' ? 'm:' : 'e:') + seq
       if (attention === 'foreground') r.dreaming?.seen(key)
-      this.#focus(r, { ...event, id: key }, source === 'day' || source === 'return_at' || source === 'notice' ? undefined : key)
+      this.#focus(r, { ...event, id: key }, source === 'day' || source === 'notice' ? undefined : key)
     }
     if (attention !== 'foreground') return attention
     const kind = source === 'studio' || source === 'world' ? source : 'notice'
     const connected = (place: string) => epoch === r.epoch ? r.worlds.get(place) : undefined
-    const turn = actor[kind](text, {
+    const turn = actor.enqueue({
+      kind, text, origin, recent, recalled: hit ? [hit] : undefined, plan: source === 'plan' ? r.plan : undefined,
+    }, {
       recall: async query => {
         const found = memory.recall(query)
         r.dreaming?.seen(...found.map(item => item.key))
         return found
       },
       act: async (action, args) => {
-        if (action === 'return_at') return this.#plan(id, args)
+        if (action === 'plan') return this.#plan(r, args)
         const dot = action.indexOf('.')
         const world = dot > 0 && connected(action.slice(0, dot))
         if (!world || !world.act || dot === action.length - 1) throw new Error('Unknown action')
@@ -482,7 +517,7 @@ export class Runtime {
         if (posted.seq !== undefined) this.#publish(r, posted.seq)
         return receipt ?? { posted: lines.length }
       },
-    }, { id: requestId, origin, recent, recalled: hit ? [hit] : undefined })
+    })
     if (source === 'world' || source === 'passive' || source === 'notice') {
       void turn.catch(() => console.error('EMA: could not complete accepted event'))
       return 'accepted'

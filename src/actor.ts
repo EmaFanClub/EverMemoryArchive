@@ -1,18 +1,23 @@
 import type { Trace } from './memory.ts'
 import type { Observation } from './perception.ts'
+import type { PlanItem } from './plan.ts'
 
 export type Input = {
   kind: 'studio' | 'world' | 'notice'
   text: string
   origin?: string
   places?: Record<string, string>
-  id?: string
+  plan?: {
+    now: string
+    timeZone: string
+    items: PlanItem[]
+    current?: PlanItem
+    next?: PlanItem
+  }
   recent?: Trace[]
   scene?: Observation[]
   recalled?: Trace[]
 }
-
-type Context = Omit<Input, 'kind' | 'text'>
 
 export type Tools = {
   post?: (to: string, messages: string[]) => Promise<unknown>
@@ -52,24 +57,12 @@ export class Actor {
     this.#paused = false
   }
 
-  studio(text: string, tools: Tools = {}, context?: Context): Promise<void> {
-    return this.#enqueue({ ...context, kind: 'studio', text }, tools)
-  }
-
-  world(text: string, tools: Tools = {}, context?: Context): Promise<void> {
-    return this.#enqueue({ ...context, kind: 'world', text }, tools)
-  }
-
-  notice(text: string, tools: Tools = {}, context?: Context): Promise<void> {
-    return this.#enqueue({ ...context, kind: 'notice', text }, tools)
-  }
-
   close(): Promise<void> {
     this.#closed = true
     return this.#tail
   }
 
-  #enqueue(input: Input, { post, act, recall }: Tools): Promise<void> {
+  enqueue(input: Input, { post, act, recall }: Tools): Promise<void> {
     if (this.#closed) return Promise.reject(new Error('Actor closed'))
     const autonomous = input.kind === 'notice'
     if (autonomous && this.#paused) return Promise.resolve()

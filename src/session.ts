@@ -43,7 +43,10 @@ export abstract class EmaChannels {
 function prompt(first: Resident | undefined, input: Input, tools: Tools) {
   return userText([
     ...(first ? [`我是${first.name}。\n${first.persona}`] : []),
-    `此刻：${new Date().toISOString()}。可用工具：${Object.keys(tools).join('、')}。`,
+    input.plan
+      ? 'plan.now 是我的当地时间。items 是我定的日程，current 和 next 是当前和下一段的打算，不代表已经发生。'
+      : `此刻：${new Date().toISOString()}。`,
+    `可用工具：${Object.keys(tools).join('、')}。`,
     'origin 是来源，不一定能在那里发言。places 的键是此刻可用的地址，值说明那里的情况。',
     '我的普通文字只留在自己的会话里。我可以保持沉默。无论回复还是主动开口，只有通过 post 送达的话才会被看见。',
     input.kind === 'notice' && input.origin === 'association'
