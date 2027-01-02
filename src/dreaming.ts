@@ -39,6 +39,13 @@ export class Dreaming {
     this.#onError = onError
   }
 
+  // A restart can prime the worker, but is neither delivery nor a live focus.
+  warm(cue: Observation): void {
+    if (this.#state !== 'active' || this.#context.length || this.#scheduled || this.#running) return
+    const seed = { ...cue }
+    this.#scheduled = setImmediate(() => this.#run(seed))
+  }
+
   // Keep a small window of actual attention, never the unfiltered scene.
   focus(cue: Observation): void {
     if (this.#state !== 'active' || this.#context.some(c => c.id === cue.id && c.origin === cue.origin)) return
@@ -74,18 +81,19 @@ export class Dreaming {
     return hits.sort((a, b) => a.at - b.at)
   }
 
-  #run(): void {
+  #run(seed?: Observation): void {
     this.#scheduled = undefined
     clearTimeout(this.#idle)
-    this.#running = this.#context.at(-1)
-    const query = this.#context.toReversed().map(({ text, subject, value }, index) => {
+    const context = seed && !this.#context.length ? [seed] : this.#context
+    this.#running = context.at(-1)
+    const query = context.toReversed().map(({ text, subject, value }, index) => {
       const measurement = subject ? `${subject.slice(0, 128)}: ${String(value ?? '').slice(0, 128)}` : ''
       const words = text.slice(0, index ? 256 : 1024)
       return measurement && measurement !== words ? `${measurement}\n${words}` : words
     }).join('\n')
     try {
       this.#worker ??= this.#start()
-      this.#worker.postMessage({ query, sourceKeys: this.#context.map(cue => cue.id) })
+      this.#worker.postMessage({ query, sourceKeys: context.map(cue => cue.id) })
     } catch {
       void this.#failed()
     }
@@ -108,7 +116,8 @@ export class Dreaming {
       const cue = this.#running
       this.#running = undefined
       // One job in flight, at most one replacement. Obsolete answers never surface.
-      if (cue !== this.#context.at(-1)) return this.#run()
+      const live = this.#context.at(-1)
+      if (live && cue !== live) return this.#run()
       this.#idle = setTimeout(() => this.#stop(), 30_000).unref()
       if (!hits) return this.#failed()
       const available: Trace[] = []
@@ -117,7 +126,7 @@ export class Dreaming {
         // A warm-up can prepare a trace without having shown it to the actor.
         this.#ready.delete(hit.key)
         this.#ready.set(hit.key, hit)
-        available.push({ ...hit })
+        if (live) available.push({ ...hit })
       }
       // Bound idle accumulation, not the length of any individual quotation.
       while (this.#ready.size > 8) this.#ready.delete(this.#ready.keys().next().value!)

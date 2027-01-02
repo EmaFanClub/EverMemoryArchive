@@ -179,14 +179,14 @@ export class Runtime {
     if (r.dreaming) {
       r.dreaming.resume()
       r.stage = 'idle'
-      // Prime one real clue, not a turn. Neither the clue nor its hits are new events.
+      r.clue = undefined
+      // Warming the archive is neither attending to a live event nor delivering a trace.
       const recent = r.memory.recent()
       r.speech = recent.findLast(row => row.origin === 'studio:partner')
-      if (r.speech) r.dreaming.seen(r.speech.key)
       const last = recent.at(-1)
       if (last) {
-        r.dreaming.seen(last.key)
-        this.#focus(r, { id: last.key, origin: last.origin, text: last.text, at: last.at })
+        r.stage = 'pending'
+        r.dreaming.warm({ id: last.key, origin: last.origin, text: last.text, at: last.at })
       }
     }
     this.#arm(r.actor.id)
