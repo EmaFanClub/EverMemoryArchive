@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { Actor, type Input, type Session } from './actor.ts'
+import { Actor, type Session } from './actor.ts'
+import { selectAttention, type Attention } from './attention.ts'
+import { Dreaming } from './dreaming.ts'
+import { localMemory, type Memory, type Trace } from './memory.ts'
+import { Perception, type Observation, type Percept } from './perception.ts'
 
 export type Event = { id: string; origin: string; text: string }
 type Registration = {
@@ -16,9 +20,19 @@ type Registration = {
 }
 type Open = (resident: Registration, save: (id: string) => void) => Promise<Session & { close?(): void | Promise<void> }>
 type Cost = (ids: string[], from: string, to: string) => Promise<number | undefined>
+type Observer = (seq: number | null) => void
+type Source = 'studio' | 'world' | 'passive' | 'day' | 'return_at'
 type Resident = {
   actor: Actor
   profile: Registration
+  memory: Memory
+  perception: Perception
+  dreaming?: Dreaming
+  stage: 'off' | 'idle' | 'pending' | 'ready'
+  clue?: string
+  speech?: Trace
+  intention?: Trace
+  observers: Set<Observer>
   timer?: NodeJS.Timeout
   close(): Promise<void>
 }
@@ -41,10 +55,11 @@ export class Runtime {
   readonly #db: DatabaseSync
   #closing?: Promise<void>
 
-  constructor(file: string, open: Open, cost: Cost) {
+  constructor(file: string, open: Open, cost: Cost, memoryFactory: (db: DatabaseSync, id: string) => Memory = localMemory) {
     const db = this.#db = new DatabaseSync(file, { timeout: 5000 })
     try {
       db.exec(`
+        PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS residents (
           id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, persona TEXT NOT NULL, avatarDataUrl TEXT,
           provider TEXT NOT NULL, modelId TEXT NOT NULL,
@@ -76,20 +91,33 @@ export class Runtime {
         CREATE TABLE IF NOT EXISTS expenses (
           seq INTEGER PRIMARY KEY, partner TEXT NOT NULL, day TEXT NOT NULL, usd REAL
         );
-        CREATE TEMP VIEW memories AS
-          SELECT seq, partner, 'studio:' || role AS origin, text, at FROM messages
-          UNION ALL SELECT seq, partner, origin, text, at FROM experiences;
       `)
       const profiles = db.prepare('SELECT * FROM residents').all() as Registration[]
       for (const profile of profiles) {
         const id = required(profile.id)
+        const memory = memoryFactory(db, id)
+        const zone = db.prepare('SELECT timeZone FROM allowance WHERE partner=?').get(id)
+        const perception = new Perception(zone?.timeZone as string | undefined, day => {
+          void this.#deliver(id, 'day', day).catch(() => console.error('EMA: could not observe date'))
+        })
+        // The worker reads a separate local archive. A replacement memory never falls back to it.
+        const dreaming = memoryFactory === localMemory && file && file !== ':memory:'
+          ? new Dreaming(file, id, (hits, cue) => this.#surface(local, hits, cue), () => { local.stage = 'idle' })
+          : undefined
         let session: Awaited<ReturnType<Open>> | undefined
         const actor = new Actor(id, {
           turn: async (input, tools) => {
+            // A queued conversation or an explicit recall may have taken this hit first.
+            const surfaced = input.recalled?.[0]
+            if (surfaced && !dreaming?.pending(surfaced.key)) return
             const autonomous = input.kind === 'notice'
             const charge = autonomous ? this.#approve(id) : undefined
             if (autonomous && !charge) return
             if (profile.sessionId) delete input.recent
+            input.scene = perception.scene()
+            const known = [...input.recent ?? [], ...input.recalled ?? []]
+            const recalled = dreaming?.take([input, ...input.scene, ...known])
+            if (recalled?.length) input.recalled = [...input.recalled ?? [], ...recalled]
             const previous = profile.sessionId
             try {
               session ??= await open(profile, sessionId => {
@@ -109,17 +137,20 @@ export class Runtime {
           },
         })
         if (db.prepare('SELECT 1 FROM paused WHERE partner=?').get(id)) actor.pause()
-        this.#locals.set(id, {
-          profile, actor,
+        const local: Resident = {
+          profile, actor, memory, perception, dreaming, stage: 'off', observers: new Set(),
           async close() {
-            await actor.close()
+            clearTimeout(local.timer)
+            perception.close()
+            await Promise.all([actor.close(), dreaming?.close()])
             await session?.close?.()
           },
-        })
+        }
+        this.#locals.set(id, local)
       }
-      for (const id of this.#locals.keys()) this.#arm(id)
+      for (const local of this.#locals.values()) if (!local.actor.paused) this.#resume(local)
     } catch (error) {
-      for (const r of this.#locals.values()) clearTimeout(r.timer)
+      for (const r of this.#locals.values()) void r.close()
       db.close()
       throw error
     }
@@ -137,17 +168,44 @@ export class Runtime {
     return local
   }
 
+  health(id: string) {
+    const r = this.#resident(id)
+    return { awake: !r.actor.paused, scene: r.perception.scene().length, dreaming: r.stage }
+  }
+
+  #resume(r: Resident) {
+    r.actor.resume()
+    r.perception.resume()
+    if (r.dreaming) {
+      r.dreaming.resume()
+      r.stage = 'idle'
+      // Prime one real clue, not a turn. Neither the clue nor its hits are new events.
+      const recent = r.memory.recent()
+      r.speech = recent.findLast(row => row.origin === 'studio:partner')
+      if (r.speech) r.dreaming.seen(r.speech.key)
+      const last = recent.at(-1)
+      if (last) {
+        r.dreaming.seen(last.key)
+        this.#focus(r, { id: last.key, origin: last.origin, text: last.text, at: last.at })
+      }
+    }
+    this.#arm(r.actor.id)
+  }
+
   pause(id: string, paused: boolean): void {
-    const { actor } = this.#resident(id)
-    if (paused === actor.paused) return
+    const r = this.#resident(id)
+    if (paused === r.actor.paused) return
     if (paused) {
       this.#db.prepare('INSERT INTO paused VALUES (?)').run(id)
-      actor.pause()
+      clearTimeout(r.timer)
+      r.actor.pause()
+      r.perception.pause()
+      r.dreaming?.pause()
+      r.stage = 'off'
     } else {
       this.#db.prepare('DELETE FROM paused WHERE partner = ?').run(id)
-      actor.resume()
+      this.#resume(r)
     }
-    this.#arm(id)
   }
 
   history(id: string, after = 0, limit = 100): Message[] {
@@ -158,20 +216,19 @@ export class Runtime {
     `).all(id, after, limit) as Message[]
   }
 
-  // One timeline. The presentation limit affects the current prompt, never persisted events.
-  #remember(id: string, query = '') {
-    const rows = this.#db.prepare(`
-      SELECT origin, text, at FROM memories WHERE partner=? AND instr(lower(text), lower(?))
-      ORDER BY at DESC, seq DESC
-    `).iterate(id, query)
-    const selected: NonNullable<Input['recent']> = []
-    let bytes = 0
-    for (const row of rows) {
-      bytes += Buffer.byteLength(JSON.stringify(row))
-      if (bytes > 32 * 1024 && selected.length) break
-      selected.push(row as (typeof selected)[number])
+  watch(id: string, reply: Observer): () => void {
+    const { observers } = this.#resident(id)
+    const row = this.#db.prepare('SELECT max(seq) AS last FROM messages WHERE partner=?').get(id)
+    reply(Number(row?.last ?? 0))
+    observers.add(reply)
+    return () => { observers.delete(reply) }
+  }
+
+  #publish(r: Resident, seq: number | null) {
+    for (const reply of r.observers) {
+      try { reply(seq) } catch { r.observers.delete(reply) }
     }
-    return selected.reverse()
+    if (seq === null) r.observers.clear()
   }
 
   #transaction<T>(write: () => T): T {
@@ -188,7 +245,9 @@ export class Runtime {
 
   #append(id: string, requestId: string, role: Message['role'], lines: string[]) {
     const insert = this.#db.prepare('INSERT INTO messages(partner,requestId,role,text,at) VALUES (?,?,?,?,?)')
-    for (const line of lines) insert.run(id, requestId, role, required(line), Date.now())
+    const at = Date.now()
+    const rows = Array.from(lines, line => Number(insert.run(id, requestId, role, required(line), at).lastInsertRowid))
+    return { seq: rows.at(-1)!, keys: rows.map(seq => 'm:' + seq), at }
   }
 
   // Admission is checked once, inside the actor queue. A completed turn is never rejected for its price.
@@ -215,20 +274,21 @@ export class Runtime {
     if (!(due > Date.now())) throw Error('Choose a future time')
     this.#db.prepare('INSERT OR REPLACE INTO intentions(partner,due,reason,eventId) VALUES(?,?,?,?)')
       .run(id, due, required(args.reason), randomUUID())
-    this.#arm(id)
+    if (!this.#closing) this.#arm(id, Date.now())
     return { at: new Date(due).toISOString() }
   }
 
-  #arm(id: string) {
+  #arm(id: string, at = 0) {
     const resident = this.#resident(id)
     clearTimeout(resident.timer)
     if (resident.actor.paused) return
     const saved = this.#db.prepare('SELECT due,reason,eventId FROM intentions WHERE partner=?').get(id)
     if (!saved) return
     const { due, reason, eventId } = saved as { due: number; reason: string; eventId: string }
+    if (resident.intention?.key !== eventId) resident.intention = { key: eventId, origin: 'self', text: reason, at }
     resident.timer = setTimeout(() => {
       if (due > Date.now()) return this.#arm(id)
-      void this.notice(id, { id: eventId, origin: 'self', text: reason })
+      void this.#deliver(id, 'return_at', { id: eventId, origin: 'self', text: reason })
         .catch(() => console.error('EMA: could not attend to scheduled thought'))
     }, Math.max(0, Math.min(due - Date.now(), 2_147_483_647))).unref()
   }
@@ -237,34 +297,95 @@ export class Runtime {
     return this.#deliver(id, 'studio', { id: requestId, origin: 'studio', text })
   }
 
-  world(id: string, input: Event) {
-    return this.#deliver(id, 'world', input)
+  world(id: string, { id: requestId, origin, text }: Event) {
+    return this.#deliver(id, 'world', { id: requestId, origin, text })
   }
 
-  notice(id: string, input: Event) {
-    return this.#deliver(id, 'notice', input)
+  observe(id: string, input: Percept) {
+    return this.#deliver(id, 'passive', input)
   }
 
-  async #deliver(id: string, kind: Input['kind'], { id: requestId, origin, text }: Event) {
-    const { actor, profile } = this.#resident(id)
-    if (actor.paused) return 'paused'
-    required(origin)
-    required(text)
-    const recent = profile.sessionId ? undefined : this.#remember(id)
-    const fresh = this.#transaction(() => {
-      const result = this.#db.prepare('INSERT INTO requests VALUES (?, ?) ON CONFLICT DO NOTHING')
-        .run(id, required(requestId))
-      if (!result.changes) return false
-      if (kind === 'studio') this.#append(id, requestId, 'user', [text])
-      else {
-        this.#db.prepare('INSERT INTO experiences(partner,origin,text,at) VALUES(?,?,?,?)').run(id, origin, text, Date.now())
-        this.#db.prepare('DELETE FROM intentions WHERE partner=? AND eventId=?').run(id, requestId)
-      }
-      return true
+  #focus(r: Resident, event: Observation, clue?: string) {
+    if (!r.dreaming) return
+    r.stage = 'pending'
+    r.clue = clue
+    r.dreaming.focus(event)
+  }
+
+  #concerns(r: Resident): Trace[] {
+    return [r.speech, r.intention].filter((item): item is Trace => !!item)
+  }
+
+  async #surface(r: Resident, hits: Trace[], cue: Observation) {
+    if (this.#closing || r.actor.paused) return
+    r.stage = 'ready'
+    if (!hits.length || !r.clue) return
+    if (!this.#db.prepare('SELECT 1 FROM allowance WHERE partner=?').get(r.actor.id)) return
+    const concerns = this.#concerns(r)
+    const detail = cue.subject ? [cue.subject, cue.value, cue.text].join(' ') : cue.text
+    const related = [{ key: r.clue, origin: cue.origin, text: detail, at: cue.at }]
+    const hit = hits.findLast(item => item.at < cue.at && selectAttention({ ...item, id: item.key },
+      { kind: 'association', concerns, related }) === 'foreground')
+    // Only the original may interrupt. It is neither re-recorded nor used as another clue.
+    if (hit) await this.#accept(r, 'association', {
+      id: 'association:' + hit.key, origin: 'association', at: cue.at, text: cue.text,
+    }, 'foreground', { hit })
+  }
+
+  #claim(id: string, requestId: string) {
+    return this.#db.prepare('INSERT INTO requests VALUES (?, ?) ON CONFLICT DO NOTHING').run(id, requestId).changes
+  }
+
+  async #deliver(id: string, source: Source, input: Percept) {
+    const r = this.#resident(id)
+    if (r.actor.paused) return 'paused'
+    const { event, previous, commit } = source === 'day' ? { event: input as Observation } : r.perception.observe(input)
+    if (!event) {
+      // A discrete request needs a receipt even if the value is unchanged.
+      // Timestamped samples already have a watermark and need no row per reading.
+      if (input.at === undefined && !this.#claim(id, input.id)) return 'duplicate'
+      commit?.()
+      return 'unchanged'
+    }
+    const kind = source === 'passive' ? (event.subject ? 'sample' : 'event')
+      : source === 'studio' || source === 'world' ? 'direct' : source
+    const attention = selectAttention(event, { kind, previous,
+      concerns: source === 'passive' ? this.#concerns(r) : undefined })
+    return this.#accept(r, source, event, attention, { commit })
+  }
+
+  async #accept(r: Resident, source: Source | 'association', event: Observation, attention: Attention,
+    { hit, commit }: { hit?: Trace; commit?(): void }) {
+    const { actor, profile, memory } = r
+    const { id } = profile
+    const { id: requestId, origin, text, at } = event
+    const recent = !profile.sessionId && attention === 'foreground' ? memory.recent().filter(item =>
+      !hit || (item.key !== hit.key && item.key !== r.clue)) : undefined
+    const seq = this.#transaction(() => {
+      if (!this.#claim(id, requestId)) return
+      if (source === 'studio') return this.#append(id, requestId, 'user', [text]).seq
+      if (source === 'association') return 0
+      if (source === 'return_at') this.#db.prepare('DELETE FROM intentions WHERE partner=? AND eventId=?').run(id, requestId)
+      const insert = this.#db.prepare('INSERT INTO experiences(partner,origin,text,at) VALUES(?,?,?,?)')
+      return Number(insert.run(id, origin, text, at).lastInsertRowid)
     })
-    if (!fresh) return 'duplicate'
-    await actor[kind](text, {
-      recall: async query => this.#remember(id, query),
+    if (seq === undefined) return 'duplicate'
+    commit?.()
+    if (source === 'return_at') r.intention = undefined
+    if (source === 'studio') this.#publish(r, seq)
+    if (source !== 'association' && attention !== 'record') {
+      const key = (source === 'studio' ? 'm:' : 'e:') + seq
+      if (attention === 'foreground') r.dreaming?.seen(key)
+      this.#focus(r, { ...event, id: key }, source === 'day' || source === 'return_at' ? undefined : key)
+    }
+    if (attention !== 'foreground') return attention
+    const kind = source === 'studio' || source === 'world' ? source : 'notice'
+    const turn = actor[kind](text, {
+      recall: async query => {
+        const found = memory.recall(query)
+        r.dreaming?.seen(...found.map(item => item.key))
+        return found
+      },
       act: async (action, args) => {
         if (action !== 'return_at') throw new Error('Unknown action')
         return this.#plan(id, args)
@@ -272,18 +393,26 @@ export class Runtime {
       post: async (to, messages) => {
         if (to !== 'studio') throw new Error('No destination available')
         if (!Array.isArray(messages) || !messages.length) throw new Error('Missing messages')
-        this.#transaction(() => this.#append(id, requestId, 'partner', messages))
+        const posted = this.#transaction(() => this.#append(id, requestId, 'partner', messages))
+        r.speech = { key: posted.keys.at(-1)!, origin: 'studio:partner', text: messages.at(-1)!, at: posted.at }
+        r.dreaming?.seen(...posted.keys)
+        this.#publish(r, posted.seq)
         return { posted: messages.length }
       },
-    }, { id: requestId, origin, recent })
+    }, { id: requestId, origin, recent, recalled: hit ? [hit] : undefined })
+    if (source === 'world' || source === 'passive') {
+      void turn.catch(() => console.error('EMA: could not complete accepted event'))
+      return 'accepted'
+    }
+    await turn
     return 'done'
   }
 
   close(): Promise<void> {
     return this.#closing ??= Promise.allSettled(Array.from(this.#locals.values(), local => {
-      clearTimeout(local.timer)
-      return local.close()
+      return local.close().finally(() => this.#publish(local, null))
     })).then(results => {
+      this.#locals.clear()
       this.#db.close()
       const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
       if (errors.length) throw new AggregateError(errors, 'Closing local sessions failed')

@@ -1,10 +1,11 @@
-import { list, history, send, type Partner, type Message } from "./directory.js";
+import { list, history, send, wave, shareStatus, events, type Partner, type Message } from "./directory.js";
 
 type Thread = {
   partner: Partner;
   messages: Message[];
   draft: string;
   reading?: boolean;
+  acting?: boolean;
   pending?: string;
   uncertain?: string;
   error?: string;
@@ -12,6 +13,8 @@ type Thread = {
 
 const threads = new Map<string, Thread>();
 let current: Thread | undefined;
+let stream: EventSource | undefined;
+let announced = 0;
 
 function byId<T extends HTMLElement = HTMLElement>(id: string) {
   return document.getElementById(id) as T;
@@ -40,7 +43,15 @@ byId("app").innerHTML = `
       </div>
       <form id="composer" hidden>
         <textarea id="draft" aria-label="消息内容" rows="2" placeholder="写消息…"></textarea>
+        <button id="wave" type="button" title="向伙伴挥手，不发送文字">挥手</button>
+        <button id="share" type="button" aria-controls="share-form">分享近况</button>
         <button id="send" type="submit" title="发送 (Ctrl / ⌘ + Enter)">发送</button>
+      </form>
+      <form id="share-form" hidden>
+        <label for="activity">让她知道你在做什么，会记为经历，不是发消息。</label>
+        <textarea id="activity" rows="2" maxlength="120" required placeholder="例如：在阳台给花浇水（最多 120 字）"></textarea>
+        <button id="cancel" type="button">取消</button>
+        <button id="confirm" type="submit">分享</button>
       </form>
     </section>
   </main>`;
@@ -51,6 +62,12 @@ const log = byId("messages");
 const status = byId("status");
 const form = byId<HTMLFormElement>("composer");
 const draft = byId<HTMLTextAreaElement>("draft");
+const gesture = byId<HTMLButtonElement>("wave");
+const share = byId<HTMLButtonElement>("share");
+const sharing = byId<HTMLFormElement>("share-form");
+const activity = byId<HTMLTextAreaElement>("activity");
+const cancel = byId<HTMLButtonElement>("cancel");
+const confirmShare = byId<HTMLButtonElement>("confirm");
 const submit = byId<HTMLButtonElement>("send");
 const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
 
@@ -95,12 +112,28 @@ function bubble(partner: Partner, role: Message["role"], text: string, label: st
 }
 
 function updateButton() {
-  submit.disabled = !current || !!current.partner.paused || !!current.reading || !!current.pending ||
-    !!current.uncertain || !draft.value.trim();
+  const blocked = !current || !!current.partner.paused || !!current.reading ||
+    !!current.pending || !!current.uncertain || !!current.acting;
+  gesture.disabled = share.disabled = blocked || form.hidden;
+  submit.disabled = blocked || form.hidden || !draft.value.trim();
+  cancel.disabled = !!current?.acting;
+  activity.disabled = !!current?.partner.paused || cancel.disabled;
+  confirmShare.disabled = blocked || sharing.hidden || !activity.value.trim() || activity.value.length > 120;
 }
 
-function render(thread: Thread) {
+function showShare(open: boolean) {
+  const atBottom = log.scrollHeight - log.clientHeight - log.scrollTop < 12;
+  form.hidden = open || !current;
+  sharing.hidden = !open;
+  activity.value = "";
+  updateButton();
+  if (atBottom) log.scrollTop = log.scrollHeight;
+}
+
+function render(thread: Thread, preserveScroll = false) {
   if (current !== thread) return;
+  const top = log.scrollTop;
+  const atBottom = log.scrollHeight - log.clientHeight - top < 12;
   const paused = !!thread.partner.paused;
   draft.disabled = paused;
   status.textContent = thread.reading ? "读取中…" : thread.error || (paused ? "已暂停 · 只读" : "");
@@ -114,31 +147,60 @@ function render(thread: Thread) {
   byId("warning").hidden = !thread.uncertain;
   byId("original").textContent = thread.uncertain || "";
   updateButton();
-  log.scrollTop = log.scrollHeight;
+  log.scrollTop = preserveScroll && !atBottom ? top : log.scrollHeight;
 }
 
-async function select(thread: Thread) {
+// 首包、重连和发送中的通知只记最新序号；已有请求完成后按需补读。
+function catchUp(thread: Thread) {
+  if (current !== thread || thread.reading || thread.pending) return;
+  if (announced > Number(thread.messages.at(-1)?.id ?? 0)) void read(thread, true);
+}
+
+function follow(thread?: Thread) {
+  stream?.close();
+  stream = undefined;
+  announced = 0;
+  if (!thread) return;
+  try { stream = events(thread.partner); }
+  catch { return; } // 无法订阅时仍走原有读取和手动刷新。
+  const source = stream;
+  source.onmessage = ({ data }) => {
+    if (source !== stream || !/^\d+$/.test(data)) return;
+    announced = Math.max(announced, Number(data));
+    catchUp(thread);
+  };
+}
+
+function select(thread: Thread) {
   if (current !== thread) {
     current = thread;
     draft.value = thread.draft;
+    showShare(false);
     byId<HTMLDetailsElement>("receipt").open = false;
   }
   byId("name").replaceChildren(label(thread.partner));
-  form.hidden = false;
   nav.querySelectorAll("button").forEach(button => {
     button.setAttribute("aria-pressed", String(button.dataset.key === thread.partner.key));
   });
+  follow(thread);
   if (thread.pending || thread.reading) return render(thread);
+  void read(thread);
+}
+
+async function read(thread: Thread, background = false) {
+  announced = 0;
   thread.reading = true;
   thread.error = "";
-  render(thread);
+  if (background) updateButton();
+  else render(thread);
   try {
     thread.messages = await history(thread.partner);
   } catch {
     thread.error = "未能读取消息，请刷新";
   } finally {
     thread.reading = false;
-    render(thread);
+    render(thread, background);
+    catchUp(thread);
   }
 }
 
@@ -159,11 +221,13 @@ async function load() {
     }));
     const selected = current;
     if (selected && partners.some(p => p.key === selected.partner.key)) {
-      void select(selected);
+      select(selected);
     } else {
+      follow();
       current = undefined;
       draft.value = "";
-      form.hidden = byId("warning").hidden = true;
+      showShare(false);
+      byId("warning").hidden = true;
       byId("name").textContent = "消息";
       const hint = partners.length ? "选择一位伙伴，查看消息" : "检查 Penguin 的「机器」连接，再点刷新。";
       log.replaceChildren(node("li", hint, "empty"));
@@ -197,6 +261,35 @@ function requestId() {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
 }
 
+share.onclick = () => { showShare(true); activity.focus(); };
+cancel.onclick = () => { showShare(false); share.focus(); };
+activity.oninput = updateButton;
+gesture.onclick = () => act("挥手");
+sharing.onsubmit = event => {
+  event.preventDefault();
+  void act("分享");
+};
+
+async function act(action: "挥手" | "分享") {
+  const thread = current;
+  if (!thread || (action === "挥手" ? gesture : confirmShare).disabled) return;
+  thread.acting = true;
+  updateButton();
+  status.textContent = `正在${action}…`;
+  try {
+    if (action === "挥手") await wave(thread.partner, requestId());
+    else await shareStatus(thread.partner, requestId(), activity.value.trim());
+    if (current !== thread) return;
+    if (action === "分享") showShare(false);
+    if (!thread.partner.paused) status.textContent = `已${action}`;
+  } catch {
+    if (current === thread && !thread.partner.paused) status.textContent = `${action}未确认`;
+  } finally {
+    thread.acting = false;
+    updateButton();
+  }
+}
+
 form.onsubmit = async event => {
   event.preventDefault();
   const thread = current;
@@ -212,7 +305,8 @@ form.onsubmit = async event => {
     thread.uncertain = text;
   } finally {
     thread.pending = undefined;
-    render(thread);
+    render(thread, true);
+    catchUp(thread);
   }
 };
 

@@ -1,12 +1,17 @@
+import type { Trace } from './memory.ts'
+import type { Observation } from './perception.ts'
+
 export type Input = {
   kind: 'studio' | 'world' | 'notice'
   text: string
   origin?: string
   id?: string
-  recent?: { origin: string; text: string; at: number }[]
+  recent?: Trace[]
+  scene?: Observation[]
+  recalled?: Trace[]
 }
 
-type Context = Pick<Input, 'origin' | 'id' | 'recent'>
+type Context = Omit<Input, 'kind' | 'text'>
 
 export type Tools = {
   post?: (to: string, messages: string[]) => Promise<unknown>
