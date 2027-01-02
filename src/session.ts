@@ -9,11 +9,14 @@ import { address, read } from './ema-ipc.ts'
 type Owner = { projectId: string; agentId: string }
 type Resident = {
   id: string; name: string; persona: string; agentId: string; ipcId: string; sessionId: string | null
+  provider: string; modelId: string
 }
 
 @Interface()
 export abstract class EmaFactory {
-  abstract createSession(options: Owner & { client: 'workbench'; source: 'workbench' }): Promise<{ sessionId: string }>
+  abstract createSession(options: Owner & {
+    provider: string; modelId: string; client: 'workbench'; source: 'workbench'
+  }): Promise<{ sessionId: string }>
 }
 
 @Interface()
@@ -130,7 +133,7 @@ export class EmaSessions implements EmaSessionAccess {
   @Use() channels!: EmaChannels
 
   async open(projectId: string, resident: Resident, save: (id: string) => void): Promise<Opaque<'EmaSession', Session>> {
-    const { agentId } = resident
+    const { agentId, provider, modelId } = resident
     const path = address(resident.ipcId)
     const check = (id: string) => {
       const row = this.index.findById(id)
@@ -140,8 +143,9 @@ export class EmaSessions implements EmaSessionAccess {
       return id
     }
     let saved = resident.sessionId
+    if (!saved && (!provider?.trim() || !modelId?.trim())) throw new Error('Missing resident model')
     let id = check(saved ?? (await this.factory.createSession({
-      projectId, agentId, client: 'workbench', source: 'workbench',
+      projectId, agentId, provider, modelId, client: 'workbench', source: 'workbench',
     })).sessionId)
     let first = !saved || this.index.findById(id)?.hasTrace === false
     return {
