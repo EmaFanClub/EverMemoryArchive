@@ -3,11 +3,17 @@ import { join } from 'node:path'
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import {
-  Bind, Component, Interface, Use, type ClassCtx, type Plugin,
+  Bind, Interface, Module, Use, type ClassCtx, type Plugin,
 } from '@prismshadow/penguin-core/plugin'
-import { Runtime, type Event } from './runtime.ts'
-import type { Percept } from './perception.ts'
+import { Runtime } from './runtime.ts'
 import { EmaSessions, EmaSessionAccess } from './session.ts'
+import { mountQQ } from '../plugins/qq/host.ts'
+
+@Interface()
+export abstract class EmaPluginConfig {
+  abstract get(name: string): Record<string, unknown>
+  abstract watch(name: string, cb: (values: Record<string, unknown>) => void): () => void
+}
 
 @Interface()
 export abstract class EmaProjects {
@@ -57,10 +63,20 @@ function conversation(local: Runtime, id: string) {
   }
 }
 
-@Component({
+@Module({
   contributes: {
     'PluginLibraryModule.cards': [{ id: 'ema.card', title: 'EMA Studio' }],
     'PluginLibraryModule.workbenches': [{ id: 'ema.studio', name: 'ema-studio', path: 'workbenches/ema-studio' }],
+    'PluginConfigProvider.groups': [{
+      id: 'ema-qq', title: 'EMA · QQ Bot', titleZh: 'EMA · 官方 QQ 机器人',
+      properties: {
+        projectId: { type: 'string', title: 'Project ID', titleZh: '原机项目 ID',
+          description: 'One authorized project. Reload the plugin after editing.',
+          descriptionZh: '仅连接已授权的原机项目。修改后请重载插件。' },
+        appId: { type: 'string', title: 'AppID' },
+        appSecret: { type: 'secret', title: 'AppSecret' },
+      },
+    }],
     'HttpModule.routes': [{ id: 'ema.routes', prefix: '/api/ema', auth: 'user', order: 45 }],
   },
 })
@@ -69,23 +85,11 @@ export class Ema {
   @Use() layout!: EmaLayout
   @Use() projects!: EmaProjects
   @Use() modules!: EmaModules
+  @Use() pluginConfig!: EmaPluginConfig
   @Use() sessions!: EmaSessionAccess
   @Use() usage!: EmaUsage
   @Bind('ema.routes') routes!: Hono<Env>
   readonly #active = new Map<string, Runtime>()
-
-  // Penguin component methods only. World producers never supply a session or tools.
-  async world(projectId: string, id: string, input: Event) {
-    const local = this.#active.get(projectId)
-    if (!local) throw new Error('No local partners')
-    return local.world(id, input)
-  }
-
-  async observe(projectId: string, id: string, input: Percept) {
-    const local = this.#active.get(projectId)
-    if (!local) throw new Error('No local partners')
-    return local.observe(id, input)
-  }
 
   async #mount(projectId: string, userId: string) {
     const file = join(this.layout.projectDir(projectId), 'ema.sqlite')
@@ -111,6 +115,13 @@ export class Ema {
       await Promise.all(closing).catch(() => console.error('EMA: session shutdown failed'))
     })
     for (const p of this.projects.listAll()) await this.#mount(p.projectId, p.ownerUserId)
+    try {
+      const unwatch = mountQQ(this.pluginConfig, this.#active, id => this.layout.projectDir(id))
+      if (unwatch) ctx.effect(unwatch)
+    } catch {
+      // A failed optional connection must not prevent Studio or other projects starting.
+      console.warn('EMA: QQ unavailable; check Penguin settings and the authorized project binding')
+    }
     const app = this.routes = new Hono<Env>()
     app.onError((_error, c) => c.json({ error: 'local_session_unavailable' }, 503))
     app.use('*', async (c, next) => {
@@ -161,7 +172,7 @@ export class Ema {
         if (c.req.method !== 'POST') return c.json({ error: 'method_not_allowed' }, 405)
         if (!valid(turnId) || !valid(value, 120)) return c.json({ error: 'invalid_request' }, 400)
         if (persona.paused) return c.json({ error: 'paused' }, 409)
-        await local.observe(id, { id: turnId, origin: 'studio', subject: '近况', value })
+        await local.status(id, turnId, value)
         return c.json({ success: true })
       }
       if (c.req.path.endsWith('/gesture')) {
@@ -169,7 +180,7 @@ export class Ema {
         if (gesture !== 'wave' || !valid(turnId)) return c.json({ error: 'invalid_request' }, 400)
         if (persona.paused) return c.json({ error: 'paused' }, 409)
         // A direct gesture, not a chat line. A reply, if any, arrives through the usual stream.
-        await local.world(id, { id: turnId, origin: 'studio', text: '动作：对方向我挥手。' })
+        await local.wave(id, turnId)
         return c.json({ success: true })
       }
       if (c.req.path.endsWith('/pause')) {

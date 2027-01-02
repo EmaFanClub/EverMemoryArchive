@@ -42,9 +42,10 @@ export abstract class EmaChannels {
 
 function prompt(first: Resident | undefined, input: Input, tools: Tools) {
   return userText([
-    ...(first ? [`我是${first.name}。\n${first.persona}`,
-      '我可以回应、行动、回忆或保持沉默。我的普通文字只留在自己的会话里。向 Studio 说话要用 post，to 为 studio。'] : []),
+    ...(first ? [`我是${first.name}。\n${first.persona}`] : []),
     `此刻：${new Date().toISOString()}。可用工具：${Object.keys(tools).join('、')}。`,
+    'origin 是来源，不一定能在那里发言。places 的键是此刻可用的地址，值说明那里的情况。',
+    '我的普通文字只留在自己的会话里。我可以保持沉默。无论回复还是主动开口，只有通过 post 送达的话才会被看见。',
     input.kind === 'notice' && input.origin === 'association'
       ? 'text 是引起这次联想的旧线索，不是新来信。recalled 是我由此想起的往事，各自保留原来的来源和时间。'
       : 'text 是我此刻注意到的内容。动作不是台词，也不要求我开口。',
