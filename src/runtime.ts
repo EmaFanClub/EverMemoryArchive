@@ -5,8 +5,8 @@ import { selectAttention, type Attention } from './attention.ts'
 import { Dreaming } from './dreaming.ts'
 import { localMemory, type Memory, type Trace } from './memory.ts'
 import { Perception, type Observation, type Percept } from './perception.ts'
+import type { World } from './world.ts'
 
-export type Event = { id: string; origin: string; text: string }
 type Registration = {
   id: string
   name: string
@@ -21,12 +21,14 @@ type Registration = {
 type Open = (resident: Registration, save: (id: string) => void) => Promise<Session & { close?(): void | Promise<void> }>
 type Cost = (ids: string[], from: string, to: string) => Promise<number | undefined>
 type Observer = (seq: number | null) => void
-type Source = 'studio' | 'world' | 'passive' | 'day' | 'return_at'
+type Source = 'studio' | 'world' | 'passive' | 'notice' | 'day' | 'return_at'
 type Resident = {
   actor: Actor
   profile: Registration
   memory: Memory
   perception: Perception
+  worlds: Map<string, World>
+  epoch: number
   dreaming?: Dreaming
   stage: 'off' | 'idle' | 'pending' | 'ready'
   clue?: string
@@ -49,9 +51,17 @@ function required(value: unknown): string {
   return value
 }
 
+function disconnect(r: Resident) {
+  r.epoch++
+  for (const world of r.worlds.values()) {
+    try { world.stop() } catch { console.error('EMA: could not stop world') }
+  }
+}
+
 // One database per project. Registration is done by the operator, never by a chat request.
 export class Runtime {
   readonly #locals = new Map<string, Resident>()
+  readonly #attached = new WeakSet<World>()
   readonly #db: DatabaseSync
   #closing?: Promise<void>
 
@@ -120,6 +130,11 @@ export class Runtime {
             if (recalled?.length) input.recalled = [...input.recalled ?? [], ...recalled]
             const previous = profile.sessionId
             try {
+              input.places = { studio: 'Studio 对话窗口，可以留言。' }
+              for (const [place, world] of local.worlds) {
+                const fact = this.#describe(local, world)
+                if (fact) input.places[place] = fact
+              }
               session ??= await open(profile, sessionId => {
                 db.prepare('UPDATE residents SET sessionId=? WHERE id=?').run(required(sessionId), id)
                 profile.sessionId = sessionId
@@ -138,9 +153,10 @@ export class Runtime {
         })
         if (db.prepare('SELECT 1 FROM paused WHERE partner=?').get(id)) actor.pause()
         const local: Resident = {
-          profile, actor, memory, perception, dreaming, stage: 'off', observers: new Set(),
+          profile, actor, memory, perception, dreaming, stage: 'off', observers: new Set(), worlds: new Map(), epoch: 0,
           async close() {
             clearTimeout(local.timer)
+            if (!actor.paused) disconnect(local)
             perception.close()
             await Promise.all([actor.close(), dreaming?.close()])
             await session?.close?.()
@@ -168,9 +184,43 @@ export class Runtime {
     return local
   }
 
+  #describe(r: Resident, world: World) {
+    if (r.actor.paused || this.#closing) return
+    try { return world.describe() } catch { console.error('EMA: could not describe world') }
+  }
+
   health(id: string) {
     const r = this.#resident(id)
-    return { awake: !r.actor.paused, scene: r.perception.scene().length, dreaming: r.stage }
+    const places: Record<string, boolean> = {}
+    for (const [place, world] of r.worlds) places[place] = !!this.#describe(r, world)
+    return { awake: !r.actor.paused, scene: r.perception.scene().length, dreaming: r.stage, places }
+  }
+
+  attach(partner: string, place: string, world: World) {
+    const r = this.#resident(partner)
+    if (!/^[a-z][a-z0-9_-]*$/i.test(place) || place === 'studio' || r.worlds.has(place) || this.#attached.has(world)) {
+      throw new Error('Invalid or occupied place')
+    }
+    r.worlds.set(place, world)
+    this.#attached.add(world)
+    if (!r.actor.paused) this.#start(r, place, world)
+  }
+
+  #start(r: Resident, place: string, world: World) {
+    const { epoch, actor: { id: partner } } = r
+    const emit = (source: 'world' | 'passive' | 'notice') => async (id: string, text: string) => {
+      if (epoch !== r.epoch || r.worlds.get(place) !== world) return 'paused'
+      const event = { id: `world:${place}:${required(id)}`, origin: place, text }
+      return this.#deliver(partner, source, event, source === 'world' ? id : undefined)
+    }
+    try {
+      world.start({ partner, db: this.#db, direct: emit('world'), observe: emit('passive'), notice: emit('notice') })
+    } catch (error) {
+      r.worlds.delete(place)
+      this.#attached.delete(world)
+      world.stop()
+      throw error
+    }
   }
 
   #resume(r: Resident) {
@@ -182,7 +232,7 @@ export class Runtime {
       r.clue = undefined
       // Warming the archive is neither attending to a live event nor delivering a trace.
       const recent = r.memory.recent()
-      r.speech = recent.findLast(row => row.origin === 'studio:partner')
+      r.speech = recent.findLast(row => row.origin.endsWith(':partner'))
       const last = recent.at(-1)
       if (last) {
         r.stage = 'pending'
@@ -190,6 +240,9 @@ export class Runtime {
       }
     }
     this.#arm(r.actor.id)
+    for (const [place, world] of r.worlds) {
+      try { this.#start(r, place, world) } catch { console.error('EMA: could not restart world') }
+    }
   }
 
   pause(id: string, paused: boolean): void {
@@ -199,6 +252,7 @@ export class Runtime {
       this.#db.prepare('INSERT INTO paused VALUES (?)').run(id)
       clearTimeout(r.timer)
       r.actor.pause()
+      disconnect(r)
       r.perception.pause()
       r.dreaming?.pause()
       r.stage = 'off'
@@ -297,12 +351,12 @@ export class Runtime {
     return this.#deliver(id, 'studio', { id: requestId, origin: 'studio', text })
   }
 
-  world(id: string, { id: requestId, origin, text }: Event) {
-    return this.#deliver(id, 'world', { id: requestId, origin, text })
+  wave(id: string, requestId: string) {
+    return this.#deliver(id, 'world', { id: requestId, origin: 'studio', text: '动作：对方向我挥手。' })
   }
 
-  observe(id: string, input: Percept) {
-    return this.#deliver(id, 'passive', input)
+  status(id: string, requestId: string, value: string) {
+    return this.#deliver(id, 'passive', { id: requestId, origin: 'studio', subject: '近况', value })
   }
 
   #focus(r: Resident, event: Observation, clue?: string) {
@@ -336,7 +390,7 @@ export class Runtime {
     return this.#db.prepare('INSERT INTO requests VALUES (?, ?) ON CONFLICT DO NOTHING').run(id, requestId).changes
   }
 
-  async #deliver(id: string, source: Source, input: Percept) {
+  async #deliver(id: string, source: Source, input: Percept, replyTo?: string) {
     const r = this.#resident(id)
     if (r.actor.paused) return 'paused'
     const { event, previous, commit } = source === 'day' ? { event: input as Observation } : r.perception.observe(input)
@@ -351,12 +405,17 @@ export class Runtime {
       : source === 'studio' || source === 'world' ? 'direct' : source
     const attention = selectAttention(event, { kind, previous,
       concerns: source === 'passive' ? this.#concerns(r) : undefined })
-    return this.#accept(r, source, event, attention, { commit })
+    return this.#accept(r, source, event, attention, { commit, replyTo })
+  }
+
+  #experience(id: string, origin: string, text: string, at: number) {
+    const insert = this.#db.prepare('INSERT INTO experiences(partner,origin,text,at) VALUES(?,?,?,?)')
+    return Number(insert.run(id, origin, text, at).lastInsertRowid)
   }
 
   async #accept(r: Resident, source: Source | 'association', event: Observation, attention: Attention,
-    { hit, commit }: { hit?: Trace; commit?(): void }) {
-    const { actor, profile, memory } = r
+    { hit, commit, replyTo }: { hit?: Trace; commit?(): void; replyTo?: string }) {
+    const { actor, profile, memory, epoch } = r
     const { id } = profile
     const { id: requestId, origin, text, at } = event
     const recent = !profile.sessionId && attention === 'foreground' ? memory.recent().filter(item =>
@@ -366,8 +425,7 @@ export class Runtime {
       if (source === 'studio') return this.#append(id, requestId, 'user', [text]).seq
       if (source === 'association') return 0
       if (source === 'return_at') this.#db.prepare('DELETE FROM intentions WHERE partner=? AND eventId=?').run(id, requestId)
-      const insert = this.#db.prepare('INSERT INTO experiences(partner,origin,text,at) VALUES(?,?,?,?)')
-      return Number(insert.run(id, origin, text, at).lastInsertRowid)
+      return this.#experience(id, origin, text, at)
     })
     if (seq === undefined) return 'duplicate'
     commit?.()
@@ -376,10 +434,11 @@ export class Runtime {
     if (source !== 'association' && attention !== 'record') {
       const key = (source === 'studio' ? 'm:' : 'e:') + seq
       if (attention === 'foreground') r.dreaming?.seen(key)
-      this.#focus(r, { ...event, id: key }, source === 'day' || source === 'return_at' ? undefined : key)
+      this.#focus(r, { ...event, id: key }, source === 'day' || source === 'return_at' || source === 'notice' ? undefined : key)
     }
     if (attention !== 'foreground') return attention
     const kind = source === 'studio' || source === 'world' ? source : 'notice'
+    const connected = (place: string) => epoch === r.epoch ? r.worlds.get(place) : undefined
     const turn = actor[kind](text, {
       recall: async query => {
         const found = memory.recall(query)
@@ -387,20 +446,44 @@ export class Runtime {
         return found
       },
       act: async (action, args) => {
-        if (action !== 'return_at') throw new Error('Unknown action')
-        return this.#plan(id, args)
+        if (action === 'return_at') return this.#plan(id, args)
+        const dot = action.indexOf('.')
+        const world = dot > 0 && connected(action.slice(0, dot))
+        if (!world || !world.act || dot === action.length - 1) throw new Error('Unknown action')
+        return world.act(action.slice(dot + 1), args)
       },
       post: async (to, messages) => {
-        if (to !== 'studio') throw new Error('No destination available')
         if (!Array.isArray(messages) || !messages.length) throw new Error('Missing messages')
-        const posted = this.#transaction(() => this.#append(id, requestId, 'partner', messages))
-        r.speech = { key: posted.keys.at(-1)!, origin: 'studio:partner', text: messages.at(-1)!, at: posted.at }
+        const lines = Array.from(messages, required)
+        const from = to + ':partner'
+        let receipt
+        let posted: { keys: string[]; at: number; seq?: number }
+        if (to === 'studio') {
+          posted = this.#transaction(() => this.#append(id, requestId, 'partner', lines))
+        } else {
+          const world = connected(to)
+          if (!world?.post) throw new Error('No destination available')
+          receipt = await world.post([...lines], to === origin ? replyTo : undefined)
+          if (!Number.isInteger(receipt.posted) || receipt.posted < 0 || receipt.posted > lines.length) {
+            throw new Error('Invalid delivery receipt')
+          }
+          if (!receipt.posted) return receipt
+          lines.length = receipt.posted
+          const at = Date.now()
+          try {
+            const keys = this.#transaction(() => lines.map(text => 'e:' + this.#experience(id, from, text, at)))
+            posted = { keys, at }
+          } catch {
+            return { ...receipt, reason: [receipt.reason, '已确认部分未归档，勿重发'].filter(Boolean).join('；') }
+          }
+        }
+        r.speech = { key: posted.keys.at(-1)!, origin: from, text: lines.at(-1)!, at: posted.at }
         r.dreaming?.seen(...posted.keys)
-        this.#publish(r, posted.seq)
-        return { posted: messages.length }
+        if (posted.seq !== undefined) this.#publish(r, posted.seq)
+        return receipt ?? { posted: lines.length }
       },
     }, { id: requestId, origin, recent, recalled: hit ? [hit] : undefined })
-    if (source === 'world' || source === 'passive') {
+    if (source === 'world' || source === 'passive' || source === 'notice') {
       void turn.catch(() => console.error('EMA: could not complete accepted event'))
       return 'accepted'
     }

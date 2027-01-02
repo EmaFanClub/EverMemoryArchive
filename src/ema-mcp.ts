@@ -24,7 +24,7 @@ function forward(name: string) {
 
 const text = z.string().min(1)
 server.registerTool('post', {
-  description: '向指定地点发送消息；对话窗口的地址为 studio。只有送达的消息会被看见。',
+  description: '回复或主动发言。从本轮 places 里选能说话的地方，把它的键填入 to。messages 按顺序发送，是否送达以回执为准。',
   inputSchema: z.strictObject({ to: text, messages: z.array(text).min(1) }),
 }, forward('post'))
 server.registerTool('act', {

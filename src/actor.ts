@@ -5,6 +5,7 @@ export type Input = {
   kind: 'studio' | 'world' | 'notice'
   text: string
   origin?: string
+  places?: Record<string, string>
   id?: string
   recent?: Trace[]
   scene?: Observation[]
